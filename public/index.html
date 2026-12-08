@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SubSense+ v4.2 — Configure Addon</title>
+    <meta name="description" content="Configure SubSense+ v4.2 Stremio subtitle addon: frame-accurate MKV & reference sync, TorBox integration, 11+ providers, and Gemini AI Arabic & bilingual translation.">
+    <link rel="icon" type="image/png" sizes="32x32" href="/logo.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/logo.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/logo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=Caveat:wght@700&family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/theme.css?v=4.2.0">
+    <link rel="stylesheet" href="/style.css?v=4.2.0">
+    <link rel="prefetch" href="/stats">
+</head>
+<body>
+    <!-- Sticky Top Navbar (IPTV Bridge Design) -->
+    <header class="nb-topbar">
+        <div class="nb-topbar-inner">
+            <a href="/configure" class="nb-brand">
+                <div class="nb-logo-box">
+                    <img src="/logo.png" alt="SubSense+">
+                </div>
+                <span class="nb-brand-title ltr-token">SubSense+</span>
+                <span class="tag tag--green ltr-token" id="versionBadge" style="padding:3px 9px;font-size:11px;">v4.2.0</span>
+                <div class="header-meta" style="display:inline-flex;align-items:center;"></div>
+            </a>
+
+            <div class="nb-nav-group">
+                <nav class="nav-segmented nav-links">
+                    <a href="/configure" class="on active" data-i18n="navConfigure">Configure</a>
+                    <a href="/translate" data-i18n="navCustomSub">Custom Sub</a>
+                    <a href="/stats" data-i18n="navStats">Stats</a>
+                </nav>
+                <button type="button" class="nb-lang-btn" id="uiLangToggle" title="Switch interface language">عربي</button>
+            </div>
+        </div>
+    </header>
+
+    <div class="container">
+        <!-- Neobrutalist Hero -->
+        <section class="nb-hero">
+            <div class="nb-hero-tags">
+                <span class="tag tag--orange" data-i18n="heroBadge1">STREMIO + WUPLAY READY</span>
+                <span class="tag tag--sky" data-i18n="heroBadge2">SMART MKV &amp; REF SYNC</span>
+                <span class="tag tag--green" data-i18n="heroBadge3">GEMINI AI + TORBOX</span>
+            </div>
+            <h1 class="nb-hero-title">
+                <span data-i18n="heroTitlePre">Build your</span>
+                <span class="mk"><span data-i18n="heroTitleHi">SubSense+</span></span>
+                <span data-i18n="heroTitlePost">addon</span>
+            </h1>
+            <p class="nb-hero-sub" data-i18n="heroSub">
+                Frame-accurate subtitle synchronization, 11+ global subtitle sources, direct TorBox MKV cue probing, and context-aware Gemini AI Arabic &amp; bilingual translation.
+            </p>
+        </section>
+
+        <!-- STEP 1: Languages & Display -->
+        <div class="card">
+            <div class="nb-step-head">
+                <div class="nb-step-left">
+                    <span class="nb-step-num" style="background:var(--yellow);">1</span>
+                    <h2 class="nb-step-title" data-i18n="step1Title">Languages &amp; Subtitle Limits</h2>
+                </div>
+                <span class="tag tag--white" data-i18n="step1Tag">REQUIRED</span>
+            </div>
+
+            <div class="form-group">
+                <label for="languageInput">
+                    <span data-i18n="selectLangLabel">Select Languages</span>
+                    <span class="label-hint" data-i18n="selectLangHint">(up to 5)</span>
+                </label>
+
+                <div class="multiselect-container" id="multiselectContainer">
+                    <div class="multiselect-input-wrapper" id="inputWrapper">
+                        <input type="text" id="languageInput" placeholder="Search languages..." autocomplete="off">
+                    </div>
+
+                    <div class="multiselect-dropdown" id="dropdownList">
+                        <div class="dropdown-status" id="dropdownStatus" style="display: none;"></div>
+                        <div class="options-list" id="optionsList"></div>
+                    </div>
+                </div>
+
+                <p class="hint-text" data-i18n="selectLangHelp">Type to search. Arabic subtitles automatically appear first in Stremio and WuPlay.</p>
+            </div>
+
+            <div class="form-group">
+                <label for="maxSubtitlesSelect" data-i18n="maxSubsLabel">Maximum Subtitles per Language</label>
+
+                <div class="custom-select-wrapper" id="maxSubtitlesWrapper">
+                    <div class="custom-select-trigger" id="maxSubtitlesTrigger">
+                        <span id="maxSubtitlesText">10</span>
+                        <svg class="custom-select-arrow" width="12" height="8" viewBox="0 0 12 8" fill="none">
+                            <path d="M1 1L6 6L11 1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                    </div>
+                    <div class="custom-select-options" id="maxSubtitlesOptions">
+                        <div class="custom-select-option" data-value="0">Unlimited</div>
+                        <div class="custom-select-option" data-value="3">3</div>
+                        <div class="custom-select-option" data-value="5">5</div>
+                        <div class="custom-select-option selected" data-value="10">10</div>
+                        <div class="custom-select-option" data-value="25">25</div>
+                        <div class="custom-select-option" data-value="50">50</div>
+                        <div class="custom-select-option" data-value="100">100</div>
+                    </div>
+                    <input type="hidden" id="maxSubtitlesSelect" value="10">
+                </div>
+                <p class="hint-text" data-i18n="maxSubsHelp">Limits how many ranked subtitles are returned per language.</p>
+            </div>
+
+            <div class="form-group" style="margin-bottom:0;">
+                <div class="toggle-card">
+                    <div class="toggle-card-text">
+                        <span class="toggle-card-label" data-i18n="keepAssLabel">Keep original ASS/SSA styled subtitles</span>
+                        <span class="toggle-card-sub" data-i18n="keepAssSub">Recommended only for players with full libass support; clean VTT/SRT is always provided.</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="keepAssToggle" aria-label="Keep ASS/SSA subtitles format">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <!-- STEP 2: Smart Sync, Cleanup & TorBox -->
+        <div class="card">
+            <div class="nb-step-head">
+                <div class="nb-step-left">
+                    <span class="nb-step-num" style="background:var(--green-soft);">2</span>
+                    <h2 class="nb-step-title" data-i18n="step2Title">Smart Sync, Cleanup &amp; TorBox</h2>
+                </div>
+                <span class="tag tag--green" data-i18n="step2Tag">NEW IN V4.0</span>
+            </div>
+
+            <div class="form-group">
+                <div class="toggle-card">
+                    <div class="toggle-card-text">
+                        <span class="toggle-card-label" data-i18n="autoSyncLabel">Automatic Multi-Segment &amp; FPS Synchronization</span>
+                        <span class="toggle-card-sub" data-i18n="autoSyncSub">Aligns drifted or TV-cut subtitles against matching BluRay/WEB-DL references and embedded MKV tracks.</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="autoSyncToggle" checked aria-label="Automatic subtitle synchronization">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="toggle-card">
+                    <div class="toggle-card-text">
+                        <span class="toggle-card-label" data-i18n="cleanSdhLabel">Clean SDH Hearing-Impaired Cues, Ads &amp; Fix Arabic RTL</span>
+                        <span class="toggle-card-sub" data-i18n="cleanSdhSub">Removes [music]/(sighs), uploader ads, stray { n8} tags, and fixes Windows-1256 &amp; Arabic punctuation.</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="cleanSdhToggle" checked aria-label="Clean SDH and fix Arabic RTL">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="toggle-card">
+                    <div class="toggle-card-text">
+                        <span class="toggle-card-label" data-i18n="hideExtAiLabel">Hide External Machine / AI Subtitles</span>
+                        <span class="toggle-card-sub" data-i18n="hideExtAiSub">Filters out low-quality auto-translated uploads from public sites (keeps your own Gemini/OpenRouter AI).</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="hideExternalAiToggle" aria-label="Hide external AI subtitles">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+
+                <div class="toggle-card" style="gap:12px;">
+                    <div class="toggle-card-text">
+                        <span class="toggle-card-label" data-i18n="digitsLabel">Numerals Style in Arabic Subtitles</span>
+                        <span class="toggle-card-sub" data-i18n="digitsSub">Choose Western (1234) or Eastern Arabic numerals (١٢٣٤) inside dialogue lines.</span>
+                    </div>
+                    <select id="arabicDigitsSelect" style="background:#FFF;border:2px solid #000;border-radius:8px;box-shadow:2px 2px 0 #000;padding:6px 10px;font-weight:800;font-size:13px;cursor:pointer;">
+                        <option value="western" data-i18n="digitsWest">1234</option>
+                        <option value="eastern" data-i18n="digitsEast">١٢٣٤</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="optional-source-item" style="margin-top:14px;">
+                <div class="source-header">
+                    <span class="tag tag--sky ltr-token" style="padding:2px 8px;font-size:11px;">TORBOX</span>
+                    <span class="source-name" data-i18n="torboxTitle">TorBox API Key (Direct MKV Embedded Sync)</span>
+                    <span class="api-status" id="torboxApiStatus">
+                        <span class="status-dot"></span>
+                        <span class="status-text" data-i18n="statusOptional">Optional</span>
+                    </span>
+                </div>
+                <div class="source-input-row">
+                    <div class="api-key-input-wrapper">
+                        <input type="password" id="torboxApiKeyInput" placeholder="Enter your TorBox API key..." autocomplete="off">
+                        <button type="button" class="api-key-toggle" id="toggleTorboxKeyVisibility" title="Toggle visibility">
+                            <svg viewBox="0 0 24 24" id="torboxEyeIcon">
+                                <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <button type="button" class="api-key-test-btn" id="testTorboxKey" data-i18n="btnTest">Test</button>
+                </div>
+                <p class="hint-text">
+                    <span data-i18n="torboxHelp">If you stream via TorBox, adding your key lets SubSense+ probe embedded MKV subtitle timings directly from your own TorBox stream for 100% exact sync. Encrypted in your URL — get yours at</span>
+                    <a href="https://torbox.app/settings" target="_blank" rel="noopener" class="ltr-token">torbox.app/settings</a>.
+                </p>
+            </div>
+        </div>
+
+        <!-- STEP 3: Gemini AI Translation & Bilingual -->
+        <div class="card" id="aiTranslateSection">
+            <div class="nb-step-head">
+                <div class="nb-step-left">
+                    <span class="nb-step-num" style="background:var(--sky-soft);">3</span>
+                    <h2 class="nb-step-title" data-i18n="step3Title">Gemini AI Translation &amp; Bilingual Subtitles</h2>
+                </div>
+                <span class="tag tag--orange ltr-token" id="aiTranslateBadge">Auto</span>
+            </div>
+
+            <div class="form-group">
+                <label for="aiTranslateModeSelect" data-i18n="aiModeLabel">Arabic AI Translation Mode</label>
+                <div class="custom-select-wrapper" id="aiTranslateModeWrapper">
+                    <div class="custom-select-trigger" id="aiTranslateModeTrigger">
+                        <span id="aiTranslateModeText">Auto — translate when no Arabic found</span>
+                        <svg class="custom-select-arrow" width="12" height="8" viewBox="0 0 12 8" fill="none">
+                            <path d="M1 1L6 6L11 1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                    </div>
+                    <div class="custom-select-options" id="aiTranslateModeOptions">
+                        <div class="custom-select-option" data-value="off" data-i18n="aiModeOff">Off — show only human subtitles</div>
+                        <div class="custom-select-option selected" data-value="fallback" data-i18n="aiModeAuto">Auto — offer AI translation + pre-translate next episode</div>
+                        <div class="custom-select-option" data-value="always" data-i18n="aiModeAlways">Always — prioritize Gemini AI translation on every title</div>
+                    </div>
+                    <input type="hidden" id="aiTranslateModeSelect" value="fallback">
+                </div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:14px;">
+                <div class="optional-source-item" style="margin:0;">
+                    <label for="aiDialectSelect" style="display:block;font-size:13px;margin-bottom:6px;" data-i18n="dialectLabel">Arabic AI Translation Dialect</label>
+                    <select id="aiDialectSelect" style="width:100%;height:42px;background:#FFF;border:2px solid #000;border-radius:8px;box-shadow:2px 2px 0 #000;padding:0 10px;font-weight:700;font-size:13px;cursor:pointer;">
+                        <option value="fusha" data-i18n="dlFusha">Modern Standard Arabic (فصحى)</option>
+                        <option value="saudi" data-i18n="dlSaudi">🇸🇦 Saudi Dialect (سعودي)</option>
+                        <option value="gulf" data-i18n="dlGulf">🇰🇼 Gulf Dialect (خليجي)</option>
+                        <option value="egyptian" data-i18n="dlEgyptian">🇪🇬 Egyptian Dialect (مصري)</option>
+                        <option value="levantine" data-i18n="dlLevantine">🇸🇾 Levantine Dialect (شامي)</option>
+                    </select>
+                </div>
+
+                <div class="optional-source-item" style="margin:0;">
+                    <label for="biStyleSelect" style="display:block;font-size:13px;margin-bottom:6px;" data-i18n="biStyleLabel">Bilingual Second-Line Style</label>
+                    <select id="biStyleSelect" style="width:100%;height:42px;background:#FFF;border:2px solid #000;border-radius:8px;box-shadow:2px 2px 0 #000;padding:0 10px;font-weight:700;font-size:13px;cursor:pointer;">
+                        <option value="gold" data-i18n="bsGold">✨ Warm Gold + Italic (Recommended)</option>
+                        <option value="gray" data-i18n="bsGray">Subtle Gray + Italic</option>
+                        <option value="italic" data-i18n="bsItalic">White Italic</option>
+                        <option value="top" data-i18n="bsTop">Top of Screen + Bottom Arabic</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <div class="toggle-card">
+                    <div class="toggle-card-text">
+                        <span class="toggle-card-label" data-i18n="bilingualLabel">Enable Dual Bilingual Track (Arabic + English)</span>
+                        <span class="toggle-card-sub" data-i18n="bilingualSub">Adds a synced Arabic + English subtitle track (works with Human subs too, even if only Arabic is selected).</span>
+                    </div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="bilingualDefaultToggle" aria-label="Bilingual subtitles by default">
+                        <span class="toggle-slider"></span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="optional-source-item">
+                <div class="source-header">
+                    <span class="tag tag--yellow ltr-token" style="padding:2px 8px;font-size:11px;">GEMINI AI</span>
+                    <span class="source-name" data-i18n="geminiKeyTitle">Your Gemini API Key</span>
+                    <span class="api-status" id="geminiApiStatus">
+                        <span class="status-dot"></span>
+                        <span class="status-text" data-i18n="statusOptional">Optional</span>
+                    </span>
+                </div>
+                <div class="source-input-row">
+                    <div class="api-key-input-wrapper">
+                        <input type="password" id="geminiApiKeyInput" placeholder="AIza..." autocomplete="off">
+                        <button type="button" class="api-key-toggle" id="toggleGeminiKeyVisibility" title="Toggle visibility">
+                            <svg viewBox="0 0 24 24" id="geminiEyeIcon">
+                                <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <button type="button" class="api-key-test-btn" id="testGeminiKey" data-i18n="btnTest">Test</button>
+                </div>
+                <p class="hint-text">
+                    <span data-i18n="geminiHelp">Required for personal AI translation when sharing this addon with friends. Get a free key at</span>
+                    <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ltr-token">aistudio.google.com/apikey</a>.
+                </p>
+            </div>
+
+            <div class="optional-source-item" style="margin-top:12px;">
+                <div class="source-header">
+                    <span class="tag tag--sky ltr-token" style="padding:2px 8px;font-size:11px;">OPENROUTER</span>
+                    <span class="source-name" data-i18n="openrouterTitle">OpenRouter API Key (Backup / Alternative AI)</span>
+                    <span class="api-status" id="openrouterApiStatus">
+                        <span class="status-dot"></span>
+                        <span class="status-text" data-i18n="statusOptional">Optional</span>
+                    </span>
+                </div>
+                <div class="source-input-row">
+                    <div class="api-key-input-wrapper">
+                        <input type="password" id="openrouterApiKeyInput" placeholder="sk-or-v1-..." autocomplete="off">
+                        <button type="button" class="api-key-toggle" id="toggleOpenrouterKeyVisibility" title="Toggle visibility">
+                            <svg viewBox="0 0 24 24" id="openrouterEyeIcon">
+                                <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                            </svg>
+                        </button>
+                    </div>
+                    <button type="button" class="api-key-test-btn" id="testOpenrouterKey" data-i18n="btnTest">Test</button>
+                </div>
+                <p class="hint-text">
+                    <span data-i18n="openrouterHelp">Acts as automatic failover if Gemini is busy, or as your main AI key. Get a key at</span>
+                    <a href="https://openrouter.ai/keys" target="_blank" rel="noopener" class="ltr-token">openrouter.ai/keys</a>.
+                </p>
+            </div>
+        </div>
+
+        <!-- STEP 4: Optional Provider API Keys & Install -->
+        <div class="card">
+            <div class="nb-step-head">
+                <div class="nb-step-left">
+                    <span class="nb-step-num" style="background:var(--orange-soft);">4</span>
+                    <h2 class="nb-step-title" data-i18n="step4Title">Extra Provider Keys &amp; Install</h2>
+                </div>
+                <span class="tag tag--white" data-i18n="step4Tag">ENCRYPTED URL</span>
+            </div>
+
+            <div class="expandable-section" id="optionalSourcesSection">
+                <button type="button" class="expandable-header" id="optionalSourcesToggle">
+                    <div class="expandable-title">
+                        <svg class="section-icon" viewBox="0 0 24 24">
+                            <path d="M12.65 10C11.83 7.67 9.61 6 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6c2.61 0 4.83-1.67 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>
+                        </svg>
+                        <span data-i18n="optProvidersBtn">Optional Subtitle Provider Keys (SubSource · SubDL · Wyzie)</span>
+                    </div>
+                    <svg class="expandable-arrow" viewBox="0 0 24 24" id="optionalSourcesArrow">
+                        <path d="M7 10l5 5 5-5z"/>
+                    </svg>
+                </button>
+                <div class="expandable-content" id="optionalSourcesContent">
+                    <div class="optional-source-item" style="margin-bottom:10px;">
+                        <div class="source-header">
+                            <img src="/providers/subsource.png" alt="SubSource" class="source-icon" style="width:22px;height:22px;border-radius:4px;" loading="lazy">
+                            <span class="source-name ltr-token">SubSource</span>
+                            <span class="api-status" id="subsourceApiStatus">
+                                <span class="status-dot"></span>
+                                <span class="status-text" data-i18n="statusNotConf">Not configured</span>
+                            </span>
+                        </div>
+                        <div class="source-input-row">
+                            <div class="api-key-input-wrapper">
+                                <input type="password" id="subsourceApiKey" placeholder="sk_..." autocomplete="off">
+                                <button type="button" class="api-key-toggle" id="toggleApiKeyVisibility" title="Toggle visibility">
+                                    <svg viewBox="0 0 24 24" id="eyeIcon">
+                                        <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="button" class="api-key-test-btn" id="testSubsourceKey" data-i18n="btnTest">Test</button>
+                        </div>
+                        <p class="hint-text">Free API key: <a href="https://www.subsource.net/api" target="_blank" rel="noopener" class="ltr-token">subsource.net/api</a></p>
+                    </div>
+
+                    <div class="optional-source-item" style="margin-bottom:10px;">
+                        <div class="source-header">
+                            <img src="/providers/subdl.png" alt="SubDL" class="source-icon" style="width:22px;height:22px;border-radius:4px;" loading="lazy">
+                            <span class="source-name ltr-token">SubDL</span>
+                            <span class="api-status" id="subdlApiStatus">
+                                <span class="status-dot"></span>
+                                <span class="status-text" data-i18n="statusNotConf">Not configured</span>
+                            </span>
+                        </div>
+                        <div class="source-input-row">
+                            <div class="api-key-input-wrapper">
+                                <input type="password" id="subdlApiKey" placeholder="Enter SubDL API key..." autocomplete="off">
+                                <button type="button" class="api-key-toggle" id="toggleSubdlKeyVisibility" title="Toggle visibility">
+                                    <svg viewBox="0 0 24 24" id="subdlEyeIcon">
+                                        <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="button" class="api-key-test-btn" id="testSubdlKey" data-i18n="btnTest">Test</button>
+                        </div>
+                        <p class="hint-text">Free API key: <a href="https://subdl.com/panel/register" target="_blank" rel="noopener" class="ltr-token">subdl.com</a></p>
+                    </div>
+
+                    <div class="optional-source-item">
+                        <div class="source-header">
+                            <img src="/providers/wyzie.png" alt="Wyzie" class="source-logo" style="width:22px;height:22px;border-radius:4px;">
+                            <span class="source-name ltr-token">Wyzie Subs</span>
+                            <span class="api-status" id="wyzieApiStatus">
+                                <span class="status-dot"></span>
+                                <span class="status-text" data-i18n="statusNotConf">Not configured</span>
+                            </span>
+                        </div>
+                        <div class="source-input-row">
+                            <div class="api-key-input-wrapper">
+                                <input type="password" id="wyzieApiKey" placeholder="wyzie-..." autocomplete="off">
+                                <button type="button" class="api-key-toggle" id="toggleWyzieKeyVisibility" title="Toggle visibility">
+                                    <svg viewBox="0 0 24 24" id="wyzieEyeIcon">
+                                        <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/>
+                                    </svg>
+                                </button>
+                            </div>
+                            <button type="button" class="api-key-test-btn" id="testWyzieKey" data-i18n="btnTest">Test</button>
+                        </div>
+                        <p class="hint-text">Free key (1000 req/day): <a href="https://store.wyzie.io/redeem" target="_blank" rel="noopener" class="ltr-token">store.wyzie.io</a></p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="active-sources-summary" id="activeSourcesSummary">
+                <p class="sources-summary-label" data-i18n="activeSourcesLabel">Active Subtitle Sources in Your Manifest</p>
+                <div class="sources-summary-grid" id="activeSourcesGrid"></div>
+            </div>
+
+            <!-- Dual Neobrutalist CTA Buttons -->
+            <div class="nb-cta-grid">
+                <button type="button" class="nb-cta-btn nb-cta-green" id="installBtn" disabled>
+                    <svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                    <span data-i18n="btnInstall">Install in Stremio</span>
+                </button>
+                <button type="button" class="nb-cta-btn nb-cta-yellow" id="copyUrlDirectBtn" disabled>
+                    <svg viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></svg>
+                    <span data-i18n="btnCopyUrl">Copy Manifest URL</span>
+                </button>
+            </div>
+
+            <!-- Hidden compatibility nodes so legacy dropdown references never throw -->
+            <div style="display:none;">
+                <button type="button" id="installDropdownToggle"></button>
+                <div id="installDropdownMenu">
+                    <div id="installDirectly"></div>
+                    <div id="copyUrl"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Providers Showcase Card -->
+        <div class="card">
+            <h2 class="card-title" style="margin-bottom:8px;">
+                <svg class="section-icon" viewBox="0 0 24 24">
+                    <path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zM7 7h2v2H7zm0 4h2v2H7zm0 4h2v2H7zm4-8h6v2h-6zm0 4h6v2h-6zm0 4h6v2h-6z"/>
+                </svg>
+                <span data-i18n="providersCardTitle">Supported Subtitle Engines (v4.2)</span>
+            </h2>
+            <p class="sources-description" data-i18n="providersCardSub">Aggregates, cleans, repairs Arabic encoding, and frame-syncs subtitles across 13 sources:</p>
+
+            <div class="additional-sources-section" id="additionalSourcesSection">
+                <div class="provider-badge" data-i18n="coreSourcesBadge">Built-in &amp; Keyed Engines</div>
+                <div class="sources-grid" id="additionalSourcesGrid">
+                    <div class="source-item">
+                        <img src="/providers/opensubtitles.ico" alt="OpenSubtitles" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">OpenSubtitles + V3</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/logo.png" alt="TheSubtitleDB" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">TheSubtitleDB</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/subsource.png" alt="SubSource" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">SubSource</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/subdl.png" alt="SubDL" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">SubDL</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/animetosho.ico" alt="AnimeTosho" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">AnimeTosho</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/yify.ico" alt="YIFY" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">YIFY</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/gestdown.png" alt="Gestdown" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">Gestdown</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/betaseries.ico" alt="BetaSeries" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">BetaSeries</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/tvsubtitles.ico" alt="TVsubtitles" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">TVsubtitles</span>
+                    </div>
+                    <div class="source-item">
+                        <span class="source-logo" style="display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;background:#fef3c7;border:1.5px solid #000;border-radius:4px;">🎬</span>
+                        <span class="source-name ltr-token">Moviesubtitles</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="provider-section" id="wyzieSection">
+                <div class="provider-badge" data-i18n="wyzieSourcesBadge">Powered by Wyzie Subs</div>
+                <div class="sources-grid">
+                    <div class="source-item">
+                        <img src="/providers/subf2m.png" alt="Subf2m" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">Subf2m</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/jimaku.png" alt="Jimaku" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">Jimaku</span>
+                    </div>
+                    <div class="source-item">
+                        <img src="/providers/kitsunekko.png" alt="Kitsunekko" class="source-logo" loading="lazy">
+                        <span class="source-name ltr-token">Kitsunekko</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Service & Providers Status -->
+        <div class="card" id="serviceStatusCard">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+                <h2 class="card-title" style="margin:0;">
+                    <span class="badge-icon">🩺</span>
+                    <span data-i18n="statusCardTitle">Live Service &amp; Providers Status</span>
+                </h2>
+                <button type="button" class="btn btn-secondary" id="refreshStatusBtn" style="padding:5px 12px;font-size:12px;" data-i18n="statusRefresh">Refresh</button>
+            </div>
+            <div id="serviceSummaryPills" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                <span class="tag tag--white">...</span>
+            </div>
+            <div id="providerStatusGrid" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+        </div>
+
+        <footer class="footer" style="text-align:center;margin-top:20px;">
+            <span class="tag tag--white ltr-token">SubSense+ v4.2.0 · Neobrutalism Edition</span>
+        </footer>
+    </div>
+
+    <div class="toast" id="toast">URL copied to clipboard!</div>
+
+    <script src="/js/configure.js?v=4.2.0"></script>
+</body>
+</html>
