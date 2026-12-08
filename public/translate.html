@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SubSense+ · رفع وترجمة مخصصة</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=Sora:wght@700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#F5E8C8; --card:#FFFFFF; --border:#000000; --text:#0B0B0B; --muted:#4B5347; --accent:#7FB539; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:0 0 48px; font-family:'Cairo',system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  .topbar { background:var(--bg); border-bottom:2px solid #000; padding:12px 20px; margin-bottom:24px; }
+  .topbar-inner { max-width:860px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+  .back-btn { background:#FFF; color:#0B0B0B; border:2px solid #000; border-radius:6px; box-shadow:2px 3px 0 #000; padding:6px 14px; font-weight:800; text-decoration:none; font-size:0.9rem; }
+  .back-btn:hover { background:#C9E29A; }
+  .wrap { max-width:860px; margin:0 auto; padding:0 16px; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.45rem; font-weight:800; }
+  .badge { font-size:0.8rem; font-weight:700; padding:4px 10px; border-radius:6px; border:2px solid #000; box-shadow:2px 2px 0 #000; background:#FFF; color:#0B0B0B; }
+  .badge.ok { background:#C9E29A; color:#0B0B0B; }
+  .badge.warn { background:#FDE074; color:#0B0B0B; }
+  .card { background:var(--card); border:2px solid #000; border-radius:10px; box-shadow:4px 4px 0 #000; padding:22px; margin-bottom:20px; }
+  h2 { margin:0 0 14px; font-size:1.1rem; font-weight:800; border-bottom:2px solid #000; padding-bottom:10px; }
+  .grid { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; }
+  @media (max-width:600px){ .grid { grid-template-columns:1fr; } }
+  label { display:block; font-size:0.88rem; font-weight:700; color:#0B0B0B; margin:10px 0 5px; }
+  input, select, textarea { width:100%; background:#FFF; color:#0B0B0B; border:2px solid #000; border-radius:8px; box-shadow:2px 2px 0 #000; padding:10px 12px; font-size:0.92rem; font-family:inherit; font-weight:600; }
+  textarea { min-height:120px; direction:ltr; font-family:'JetBrains Mono',monospace; font-size:0.82rem; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  button { background:#7FB539; color:#000; border:2px solid #000; border-radius:8px; box-shadow:3px 3px 0 #000; padding:10px 18px; font-size:0.94rem; font-weight:800; font-family:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { background:#8FC945; transform:translate(-1px,-1px); box-shadow:4px 4px 0 #000; }
+  button:disabled { opacity:0.55; cursor:not-allowed; }
+  button.secondary { background:#F5B800; color:#000; }
+  button.danger { background:#FFCAC6; color:#000; padding:5px 10px; font-size:0.8rem; }
+  .check { display:flex; align-items:center; gap:8px; margin-top:12px; font-size:0.9rem; font-weight:700; cursor:pointer; }
+  .check input { width:18px; height:18px; box-shadow:none; }
+  .msg { margin-top:12px; padding:10px 14px; border-radius:8px; border:2px solid #000; box-shadow:2px 2px 0 #000; font-size:0.9rem; font-weight:700; display:none; }
+  .msg.ok { display:block; background:#C9E29A; color:#0B0B0B; }
+  .msg.err { display:block; background:#FFCAC6; color:#0B0B0B; }
+  .msg.info { display:block; background:#DDEBF6; color:#0B0B0B; }
+  table { width:100%; border-collapse:collapse; font-size:0.88rem; }
+  th, td { text-align:right; padding:9px 6px; border-bottom:1.5px solid #000; }
+  th { color:#4B5347; font-weight:800; }
+  code { direction:ltr; display:inline-block; background:#FAF7EE; border:1.5px solid #000; padding:2px 6px; border-radius:5px; font-size:0.8rem; font-family:'JetBrains Mono',monospace; }
+</style>
+</head>
+<body>
+<div class="topbar"><div class="topbar-inner"><span style="font-weight:800;font-size:1.05rem;">SubSense+ v4.0</span><a class="back-btn" href="/configure">← العودة لصفحة الإعداد</a></div></div>
+<div class="wrap">
+  <header>
+    <h1>SubSense+ · الترجمة المخصصة واستخراج الفيديو</h1>
+    <div id="badges" class="row" style="margin:0;"></div>
+  </header>
+  <div class="card">
+    <h2>رفع ملف ترجمة (.srt / .vtt) وترجمته فوراً إلى Stremio</h2>
+    <div class="grid">
+      <div><label>معرف IMDB أو Stremio (مثال: tt0759364:21:12)</label><input id="imdbId" dir="ltr" placeholder="tt0759364:21:12" /></div>
+      <div><label>الموسم</label><input id="season" type="number" min="0" value="0" /></div>
+      <div><label>الحلقة</label><input id="episode" type="number" min="0" value="0" /></div>
+    </div>
+    <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:6px;">
+      <div>
+        <label>لغة الملف المرفوع</label>
+        <select id="lang">
+          <option value="eng">إنجليزي (ترجمة تلقائية إلى العربية عبر Gemini AI)</option>
+          <option value="ara">عربي جاهز (حفظ مباشر مع إصلاح RTL)</option>
+        </select>
+      </div>
+      <div><label>اسم الإصدار (اختياري)</label><input id="releaseName" dir="ltr" placeholder="Americas.Got.Talent.S21E12.WEB-DL" /></div>
+    </div>
+    <label>اختر ملف .srt أو .vtt</label>
+    <input id="fileInput" type="file" accept=".srt,.vtt,.txt" />
+    <label>أو الصق محتوى الترجمة هنا</label>
+    <textarea id="content" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;Hello everyone!"></textarea>
+    <label class="check" id="trWrap"><input id="translateToArabic" type="checkbox" checked /><span>ترجمة تلقائية إلى العربية عبر Gemini AI وحفظ النسختين (عربي + إنجليزي + ثنائي اللغة)</span></label>
+    <div id="tokenWrap" style="display:none;"><label>رمز الحماية (Admin Token)</label><input id="adminToken" type="password" dir="ltr" /></div>
+    <div class="row">
+      <button id="uploadBtn">رفع وحفظ الترجمة</button>
+      <button id="refreshBtn" class="secondary" type="button">تحديث الحالة</button>
+    </div>
+    <div id="uploadMsg" class="msg"></div>
+  </div>
+  <div class="card" id="jobsCard" style="display:none;">
+    <h2>مهام استخراج الترجمة المدمجة (WebDAV / MKV)</h2>
+    <div id="jobsList"></div>
+  </div>
+  <div class="card">
+    <h2>الترجمات المخصصة المحفوظة</h2>
+    <div id="savedList" style="color:var(--muted);">جاري التحميل...</div>
+  </div>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+$('fileInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  $('content').value = await f.text();
+  if (!$('releaseName').value) $('releaseName').value = f.name.replace(/\.(srt|vtt|txt)$/i, '');
+});
+$('lang').addEventListener('change', () => { $('trWrap').style.display = $('lang').value === 'eng' ? 'flex' : 'none'; });
+function showMsg(cls, text) { const el = $('uploadMsg'); el.className = 'msg ' + cls; el.textContent = text; }
+$('uploadBtn').addEventListener('click', async () => {
+  const imdbId = $('imdbId').value.trim(), content = $('content').value.trim();
+  if (!imdbId) return showMsg('err', 'يرجى إدخال معرف IMDB');
+  if (!content) return showMsg('err', 'يرجى اختيار ملف أو لصق محتوى الترجمة');
+  $('uploadBtn').disabled = true;
+  showMsg('info', $('lang').value === 'eng' && $('translateToArabic').checked ? 'جاري الحفظ والترجمة عبر Gemini AI... (10–30 ثانية)' : 'جاري الحفظ...');
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    const tok = $('adminToken').value.trim(); if (tok) headers['x-admin-token'] = tok;
+    const res = await fetch('/api/custom-sub/upload', {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        imdbId, season: parseInt($('season').value, 10) || 0, episode: parseInt($('episode').value, 10) || 0,
+        lang: $('lang').value, releaseName: $('releaseName').value.trim(), content,
+        translateToArabic: $('translateToArabic').checked
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'فشل الرفع');
+    const sec = (data.elapsedMs / 1000).toFixed(1);
+    const langs = (data.saved || []).map(x => x.lang + ' (' + x.cues + ' سطر)').join(' + ');
+    showMsg('ok', `تم الحفظ بنجاح خلال ${sec}ث: ${langs}. افتح الحلقة في Stremio وستظهر فوراً!`);
+    loadStatus();
+  } catch (err) { showMsg('err', err.message); }
+  finally { $('uploadBtn').disabled = false; }
+});
+async function shiftSub(id) {
+  const val = prompt('أدخل الإزاحة بالثواني (مثال: -9.5 لتقديم الترجمة 9.5 ثانية، أو 2.5 لتأخيرها):', '-9.5');
+  if (!val) return;
+  const sec = parseFloat(val);
+  if (!Number.isFinite(sec) || sec === 0) return alert('قيمة غير صالحة');
+  const headers = { 'Content-Type': 'application/json' };
+  const tok = $('adminToken').value.trim(); if (tok) headers['x-admin-token'] = tok;
+  const r = await fetch('/api/custom-sub/' + encodeURIComponent(id) + '/shift', {
+    method: 'POST', headers, body: JSON.stringify({ offsetMs: Math.round(sec * 1000), applyAllEpisode: true })
+  });
+  const d = await r.json();
+  if (!r.ok) return alert(d.error || 'فشل التعديل');
+  alert('تم تعديل التوقيت بمقدار ' + sec + ' ثانية لـ ' + (d.shifted||[]).length + ' مسار!');
+  loadStatus();
+}
+async function deleteSub(id) {
+  if (!confirm('حذف هذه الترجمة المحفوظة؟')) return;
+  const headers = {}; const tok = $('adminToken').value.trim(); if (tok) headers['x-admin-token'] = tok;
+  await fetch('/api/custom-sub/' + encodeURIComponent(id), { method: 'DELETE', headers });
+  loadStatus();
+}
+async function loadStatus() {
+  try {
+    const res = await fetch('/api/custom-sub/status'); const d = await res.json();
+    $('tokenWrap').style.display = d.tokenRequired ? 'block' : 'none';
+    $('badges').innerHTML = `<span class="badge ${d.geminiConfigured?'ok':'warn'}">Gemini AI: ${d.geminiConfigured?'مُفعّل':'غير مُفعّل'}</span>` +
+      `<span class="badge ${d.webdavConfigured?'ok':'warn'}">WebDAV Auto-Extract: ${d.webdavConfigured?'مُفعّل':'بانتظار بيانات WebDAV'}</span>`;
+    const jobs = [...(d.activeJobs || []), ...(d.recentJobs || [])];
+    if (jobs.length > 0) {
+      $('jobsCard').style.display = 'block';
+      $('jobsList').innerHTML = '<table><tr><th>الحلقة</th><th>الملف</th><th>الحالة</th></tr>' +
+        jobs.map(j => `<tr><td><code>${j.key}</code></td><td dir="ltr">${j.matchedFile||j.filename||'-'}</td><td>${j.stageLabel||j.status}</td></tr>`).join('') + '</table>';
+    } else $('jobsCard').style.display = 'none';
+    const subs = d.savedSubtitles || [];
+    if (subs.length === 0) $('savedList').textContent = 'لا توجد ترجمات مخصصة محفوظة حالياً.';
+    else $('savedList').innerHTML = '<table><tr><th>الحلقة</th><th>اللغة</th><th>المصدر</th><th>الإصدار</th><th>إجراء</th></tr>' +
+      subs.map(s => {
+        const ep = s.season > 0 ? `${s.imdb_id}:S${String(s.season).padStart(2,'0')}E${String(s.episode).padStart(2,'0')}` : s.imdb_id;
+        return `<tr><td><code>${ep}</code></td><td><code>${s.lang}</code></td><td>${s.source}</td><td dir="ltr" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s.release_name||'-'}</td><td><a href="/api/custom-sub/${s.id}.srt" style="color:#60a5fa;margin-left:8px;">SRT</a><button class="secondary" style="padding:5px 9px;font-size:0.76rem;margin-left:4px;" onclick="shiftSub('${s.id}')">±توقيت</button><button class="danger" onclick="deleteSub('${s.id}')">حذف</button></td></tr>`;
+      }).join('') + '</table>';
+  } catch (err) { $('savedList').textContent = 'تعذر تحميل الحالة: ' + err.message; }
+}
+$('refreshBtn').addEventListener('click', loadStatus);
+(function(){ const t = localStorage.getItem('ss_admin_token'); if (t) $('adminToken').value = t;
+  $('adminToken').addEventListener('change', e => localStorage.setItem('ss_admin_token', e.target.value.trim())); })();
+loadStatus();
+</script>
+</body>
+</html>
