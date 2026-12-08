@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SubSense - Cache Browser</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/logo.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="/logo.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/logo.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/theme.css?v=4.0.0">
+    <link rel="stylesheet" href="/style.css?v=4.0.0">
+    <link rel="prefetch" href="/configure">
+    <link rel="prefetch" href="/js/configure.js">
+    <link rel="prefetch" href="/stats">
+    <link rel="prefetch" href="/js/stats.js">
+</head>
+<body>
+    <div class="container wide">
+        <header class="header">
+            <div class="logo-container">
+                <img src="/logo.png" alt="SubSense" class="logo-img">
+                <h1 class="title">SubSense</h1>
+            </div>
+            <div class="header-meta">
+                <span class="version" id="versionBadge">Loading...</span>
+            </div>
+            <p class="tagline">Browse cached subtitle data by content</p>
+            <nav class="nav-links three-col">
+                <a href="/configure">Configuration</a>
+                <a href="/stats">Stats</a>
+                <a href="/stats/content" class="active">Cache Browser</a>
+            </nav>
+        </header>
+
+        <div class="card">
+            <h2>
+                <svg class="section-icon" viewBox="0 0 24 24">
+                    <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+                </svg>
+                Search Cached Content
+            </h2>
+            <div class="search-container">
+                <input type="text" id="imdbSearch" class="search-input" placeholder="Enter IMDB ID (e.g., tt0111161)" maxlength="10">
+                <button id="searchBtn" class="search-btn">
+                    <svg viewBox="0 0 24 24">
+                        <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+                    </svg>
+                    Search
+                </button>
+            </div>
+            <p id="searchHint" class="hint-text">Enter a valid IMDB ID starting with 'tt' followed by 7-8 digits</p>
+        </div>
+
+        <div class="card" id="resultCard" style="display: none;">
+            <h2 id="resultTitle">
+                <svg class="section-icon" viewBox="0 0 24 24">
+                    <path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/>
+                </svg>
+                Content Details
+            </h2>
+            
+            <div class="stats-grid grid-4">
+                <div class="stat-card">
+                    <div class="value" id="resultTotalSubs">0</div>
+                    <div class="label">Total Subtitles</div>
+                </div>
+                <div class="stat-card">
+                    <div class="value" id="resultLanguages">0</div>
+                    <div class="label">Languages</div>
+                </div>
+                <div class="stat-card">
+                    <div class="value" id="resultSources">0</div>
+                    <div class="label">Sources</div>
+                </div>
+                <div class="stat-card">
+                    <div class="value" id="resultAge">-</div>
+                    <div class="label">Last Updated</div>
+                </div>
+            </div>
+
+            <div style="margin-top: 20px;">
+                <h4>Available Sources</h4>
+                <div id="sourcesList" style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px;">
+                </div>
+            </div>
+
+            <div style="margin-top: 24px;">
+                <h4>Subtitles by Language</h4>
+                <div class="table-responsive">
+                    <table class="data-table" id="breakdownTable">
+                        <thead>
+                            <tr>
+                                <th>Language</th>
+                                <th>Subtitles</th>
+                                <th>Sources</th>
+                                <th>Last Updated</th>
+                            </tr>
+                        </thead>
+                        <tbody id="breakdownTableBody">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div id="seriesBreakdown" style="margin-top: 24px; display: none;">
+                <h4>Episode Breakdown</h4>
+                <div class="table-responsive">
+                    <table class="data-table" id="episodeTable">
+                        <thead>
+                            <tr>
+                                <th>Season</th>
+                                <th>Episode</th>
+                                <th>Languages</th>
+                                <th>Subtitles</th>
+                            </tr>
+                        </thead>
+                        <tbody id="episodeTableBody">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="card" id="notFoundCard" style="display: none; text-align: center;">
+            <h2>
+                <svg class="section-icon" viewBox="0 0 24 24">
+                    <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z" fill="none"/>
+                </svg>
+                Content Not Found
+            </h2>
+            <p id="notFoundMessage" style="color: var(--color-text-secondary); margin-top: 12px;"></p>
+            <p style="margin-top: 16px; font-size: 0.9rem; color: var(--color-text-muted);">
+                This content hasn't been requested yet, or its cache has expired.
+            </p>
+        </div>
+
+        <div class="card" id="testSearchCard">
+            <h2>
+                <svg class="section-icon" viewBox="0 0 24 24">
+                    <path d="M20 2H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h14l4 4V4c0-1.1-.9-2-2-2zm-2 12H6v-2h12v2zm0-3H6V9h12v2zm0-3H6V6h12v2z"/>
+                </svg>
+                Test Subtitle Request
+            </h2>
+            <p style="color: var(--color-text-secondary); margin-bottom: 20px;">
+                Test subtitle fetching for any IMDB ID. Results are cached and displayed by language and source.
+            </p>
+            
+            <div class="form-group" style="margin-bottom: 20px;">
+                <label for="testLanguageInput">Languages <span class="label-hint">(select up to 5)</span></label>
+                <div class="multiselect-container" id="testMultiselectContainer">
+                    <div class="multiselect-input-wrapper" id="testInputWrapper">
+                        <input type="text" id="testLanguageInput" placeholder="Search languages..." autocomplete="off">
+                    </div>
+                    <div class="multiselect-dropdown" id="testDropdownList">
+                        <div class="options-list" id="testOptionsList"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="test-search-row">
+                <div class="test-input-group test-input-imdb">
+                    <label for="testImdbInput">IMDB ID</label>
+                    <input type="text" id="testImdbInput" class="test-input" placeholder="tt1234567" maxlength="10">
+                </div>
+                <div class="test-input-group test-input-season">
+                    <label for="testSeasonInput">Season</label>
+                    <div class="number-input-wrapper">
+                        <input type="number" id="testSeasonInput" class="test-input" placeholder="#" min="1" max="99">
+                        <div class="number-controls">
+                            <button type="button" class="number-btn number-up" data-target="testSeasonInput">
+                                <svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z"/></svg>
+                            </button>
+                            <button type="button" class="number-btn number-down" data-target="testSeasonInput">
+                                <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div class="test-input-group test-input-episode">
+                    <label for="testEpisodeInput">Episode</label>
+                    <div class="number-input-wrapper">
+                        <input type="number" id="testEpisodeInput" class="test-input" placeholder="#" min="1" max="999">
+                        <div class="number-controls">
+                            <button type="button" class="number-btn number-up" data-target="testEpisodeInput">
+                                <svg viewBox="0 0 24 24"><path d="M7 14l5-5 5 5z"/></svg>
+                            </button>
+                            <button type="button" class="number-btn number-down" data-target="testEpisodeInput">
+                                <svg viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div class="test-input-group test-input-btn">
+                    <label>&nbsp;</label>
+                    <button id="testSearchBtn" class="test-search-btn" disabled>
+                        <span class="btn-text">Request</span>
+                        <span class="btn-spinner" style="display: none;">
+                            <div class="loading-spinner"></div>
+                        </span>
+                    </button>
+                </div>
+            </div>
+            <p id="testSearchHint" class="hint-text" style="margin-top: 8px;">Enter a valid IMDB ID and select at least one language</p>
+            <p class="hint-text" style="margin-top: 4px; font-size: 0.8rem; opacity: 0.7;">💡 For TV series, make sure to enter both Season and Episode numbers to get results.</p>
+            
+            <div id="testResultsContainer" style="display: none; margin-top: 24px;">
+                <div class="test-results-header">
+                    <h4 id="testResultsTitle">Results</h4>
+                    <span class="test-results-badge" id="testResultsTotal">0 subtitles</span>
+                </div>
+                
+                <div id="testResultsContent" class="test-results-content">
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>
+                <svg class="section-icon" viewBox="0 0 24 24">
+                    <path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H8V4h12v12zM10 9h8v2h-8zm0 3h4v2h-4zm0-6h8v2h-8z"/>
+                </svg>
+                Recently Cached
+            </h2>
+            <p style="color: var(--color-text-secondary); margin-bottom: 16px;">Latest content added to the cache</p>
+            
+            <div class="table-responsive">
+                <table class="data-table" id="recentTable">
+                    <thead>
+                        <tr>
+                            <th>IMDB ID</th>
+                            <th></th>
+                            <th>Type</th>
+                            <th>Languages</th>
+                            <th>Subtitles</th>
+                            <th>Sources</th>
+                            <th>Last Updated</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="recentTableBody">
+                        <tr><td colspan="8" style="text-align: center; color: var(--color-text-secondary);">Loading...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <div class="pagination" id="pagination" style="display: none;">
+                <button id="prevPage" class="page-btn" disabled>← Previous</button>
+                <span id="pageInfo" class="page-info">Page 1</span>
+                <button id="nextPage" class="page-btn">Next →</button>
+            </div>
+        </div>
+
+        <footer class="footer">
+            <p>SubSense <span id="footerVersion">...</span> | <a href="/stats">Back to Stats</a></p>
+        </footer>
+    </div>
+
+    <script src="/js/content.js"></script>
+</body>
+</html>
