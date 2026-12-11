@@ -1046,7 +1046,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v12:${digest}`;
+    return `sync:v13:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1174,19 +1174,32 @@ router.get('/sync-proxy', async (req, res) => {
         let effectiveRefKey = refkey ? String(refkey) : '';
         let effectiveRefUrl = refurl ? String(refurl) : '';
         let preResolvedMkvStarts = null;
+        let pendingMkvPromise = null;
+        let pendingMkvKey = '';
         if (!noSync && vidfile && !effectiveRefKey.startsWith('mkv:')) {
             const mkvKey = normMkvRefKey(String(vidfile));
             if (mkvKey) {
-                const mkvStarts = await waitForMkvRef(mkvKey, translate === 'ara' ? 2500 : 9000);
-                if (mkvStarts && mkvStarts.length >= 12) {
-                    effectiveRefKey = mkvKey;
-                    preResolvedMkvStarts = mkvStarts;
+                if (translate === 'ara') {
+                    const instantMkv = await waitForMkvRef(mkvKey, 150);
+                    if (instantMkv && instantMkv.length >= 12) {
+                        effectiveRefKey = mkvKey;
+                        preResolvedMkvStarts = instantMkv;
+                    } else {
+                        pendingMkvKey = mkvKey;
+                        pendingMkvPromise = waitForMkvRef(mkvKey, 8500);
+                    }
+                } else {
+                    const mkvStarts = await waitForMkvRef(mkvKey, 9000);
+                    if (mkvStarts && mkvStarts.length >= 12) {
+                        effectiveRefKey = mkvKey;
+                        preResolvedMkvStarts = mkvStarts;
+                    }
                 }
             }
         }
         // Dual-request linking (Stremio Web / TV): if Request 1 had no filename/hash (no refkey),
         // adopt the recent reference discovered by Request 2 for this same title within the last 5 minutes.
-        if (!noSync && !effectiveRefKey && imdbId) {
+        if (!noSync && !effectiveRefKey && !vidfile && imdbId) {
             const recentRef = getRecentTitleRef(imdbId, epSeason, epNum);
             if (recentRef && recentRef.refKey && recentRef.refUrl !== normalizedUrl) {
                 effectiveRefKey = recentRef.refKey;
@@ -1359,6 +1372,22 @@ router.get('/sync-proxy', async (req, res) => {
             }
         }
 
+        let resolvedRefStarts = refStarts;
+        if (pendingMkvPromise && !noSync) {
+            const mkvWaitMs = Math.max(1200, Math.min(4500, 7500 - (Date.now() - reqStartedAt)));
+            try {
+                const mkvStarts = await Promise.race([
+                    pendingMkvPromise,
+                    new Promise((resolve) => setTimeout(() => resolve(null), mkvWaitMs))
+                ]);
+                if (Array.isArray(mkvStarts) && mkvStarts.length >= 12) {
+                    effectiveRefKey = pendingMkvKey;
+                    resolvedRefStarts = mkvStarts;
+                    log('info', `[sync-proxy] adopted parallel MKV ref ${pendingMkvKey} (${mkvStarts.length} cues)`);
+                }
+            } catch (_) {}
+        }
+
         let scaleFactor = 1.0;
         let offsetMs = parseInt(offset, 10) || 0;
         let syncLabel = '';
@@ -1366,7 +1395,7 @@ router.get('/sync-proxy', async (req, res) => {
         let piecewiseAligned = null;
 
         // 1. Try Reference-Based Alignment (unless user explicitly disabled autoSync)
-        let activeRefStarts = noSync ? null : refStarts;
+        let activeRefStarts = noSync ? null : resolvedRefStarts;
         if (activeRefStarts && activeRefStarts.length >= 12) {
             let aligned = null;
             if (activeRefStarts.length < 60 && refkey && String(refkey) !== effectiveRefKey) {
@@ -1407,6 +1436,11 @@ router.get('/sync-proxy', async (req, res) => {
                                     mkvComposedOffsetMs: o2
                                 };
                             }
+                        } else {
+                            // OpenSubtitles dense ref does not map cleanly onto the real MKV cues (different cut/FPS);
+                            // discard it so we align directly against the MKV ground-truth reference below.
+                            log('info', `[sync-proxy] dense->mkv composition failed for ${effectiveRefKey}; falling back to direct MKV alignment`);
+                            aligned = null;
                         }
                     }
                 }
@@ -1500,13 +1534,12 @@ router.get('/sync-proxy', async (req, res) => {
                     try {
                         const enIntervals = extractCueIntervals(enText, enFmt);
                         if (enIntervals.length >= 12) {
-                            const enPw = alignPiecewiseToReference(enIntervals, activeRefStarts);
-                            if (enPw) {
-                                enText = adjustTimingPiecewise(enText, enFmt, enPw.mapFn, enPw.scaleFactor);
-                            } else {
-                                const enLin = alignToReference(enIntervals, activeRefStarts);
-                                if (enLin && (Math.abs(enLin.offsetMs) >= 120 || Math.abs(enLin.scaleFactor - 1.0) > 0.0005)) {
-                                    enText = adjustTiming(enText, enFmt, { offsetMs: enLin.offsetMs, scaleFactor: enLin.scaleFactor });
+                            const enAlign = findBestAlignment(enIntervals, activeRefStarts);
+                            if (enAlign) {
+                                if (enAlign.mode === 'piecewise' && typeof enAlign.mapFn === 'function') {
+                                    enText = adjustTimingPiecewise(enText, enFmt, enAlign.mapFn, enAlign.scaleFactor);
+                                } else if (Math.abs(enAlign.offsetMs || 0) >= 120 || Math.abs((enAlign.scaleFactor || 1) - 1.0) > 0.0005) {
+                                    enText = adjustTiming(enText, enFmt, { offsetMs: enAlign.offsetMs || 0, scaleFactor: enAlign.scaleFactor || 1.0 });
                                 }
                             }
                         }

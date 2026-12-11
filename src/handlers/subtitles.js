@@ -13,7 +13,7 @@ const { resolveReferenceForVideo, getSubtitleReleaseTier, recordRecentTitleRef }
 const { getCustomSubtitles, isEmbeddedExtractionConfigured, triggerEmbeddedExtraction, getExtractionJob } = require('../sync/embeddedExtractor');
 const { sameLanguage, getLanguageName } = require('../languages');
 const { adaptForMatcher } = require('../utils/mediaParser');
-const { isRealFilename } = require('../utils/filenameMatcher');
+const { isRealFilename, scoreCutCompatibility } = require('../utils/filenameMatcher');
 const { validateWyzieUrls } = require('../utils/validateWyzie');
 const { resolveKitsuId } = require('../utils/animeLists');
 const { resolveExternalId } = require('../utils/externalIds');
@@ -38,7 +38,15 @@ function extractOsUrl(url) {
     if (!url) return null;
     if (OS_DIRECT_URL_RE.test(url)) return url;
     const match = url.match(OS_PROXIED_URL_RE);
-    return match ? match[1] : null;
+    if (match) return match[1];
+    const localMatch = url.match(/^http:\/\/127\.0\.0\.1:11470\/subtitles\.[a-z0-9]+\?from=([^&]+)/i);
+    if (localMatch) {
+        try {
+            const decoded = decodeURIComponent(localMatch[1]);
+            if (OS_DIRECT_URL_RE.test(decoded)) return decoded;
+        } catch (_) {}
+    }
+    return null;
 }
 
 function getSubtitleFormat(url) {
@@ -396,23 +404,29 @@ function applySyncProxy(subtitles, opts = {}) {
 
         const isAi = !!sub._aiTranslate;
         const isBi = !!sub._bilingual;
+        const isAutoBest = !!sub._isAutoBest;
         const enUrl = sub._enUrl || '';
-        const cleanSub = (isAi || isBi) ? { ...sub } : sub;
-        if (isAi || isBi) {
+        const cleanSub = (isAi || isBi || isAutoBest) ? { ...sub } : sub;
+        if (isAi || isBi || isAutoBest) {
             delete cleanSub._aiTranslate;
             delete cleanSub._bilingual;
             delete cleanSub._enUrl;
+            delete cleanSub._isAutoBest;
         }
 
         const relTitle = cleanSub.fileName || cleanSub.releaseName || 'Auto';
-        let finalLang = tvLang;
-        let finalLabel = newLabel;
+        let finalLang = isAutoBest ? `Arabic · \u2b50 AUTO · ${badge} ${sub.label || relTitle}` : tvLang;
+        let finalLabel = isAutoBest ? `\u2b50 AUTO · ${badge} ${sub.label || relTitle}` : newLabel;
         if (isAi && isBi) {
             finalLang = `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Gemini AI · [SRT] · ${relTitle}`;
             finalLabel = `\ud83d\udfe4 Bilingual (Gemini AI) · [SRT] · ${relTitle}`;
         } else if (isAi) {
-            finalLang = `Arabic · \ud83d\udfe3 \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`;
-            finalLabel = `\ud83d\udfe3 Gemini AI · [SRT] · ${relTitle}`;
+            finalLang = isAutoBest
+                ? `Arabic · \u2b50 AUTO · \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`
+                : `Arabic · \ud83d\udfe3 \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`;
+            finalLabel = isAutoBest
+                ? `\u2b50 AUTO · Gemini AI · [SRT] · ${relTitle}`
+                : `\ud83d\udfe3 Gemini AI · [SRT] · ${relTitle}`;
         } else if (isBi) {
             finalLang = `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Bilingual · [SRT] · ${relTitle}`;
             finalLabel = `\ud83d\udfe4 Bilingual (AR+EN) · [SRT] · ${relTitle}`;
@@ -457,6 +471,7 @@ function pickBestTranslationSource(subs, { videoFilename, contentType, ref }) {
     const hasFilename = isRealFilename(videoFilename);
     const videoParsed = hasFilename ? adaptForMatcher(videoFilename) : null;
     const exactOsIds = (ref && ref.exactOsIds) || null;
+    const multiEpRe = /\b(?:\d+x\d+\s*[-+&]\s*\d+|s\d{1,2}e\d{1,3}\s*[-+&]\s*e?\d{1,3}|complete|season[\s._-]?\d+)\b/i;
 
     let best = null;
     let bestScore = -1;
@@ -467,9 +482,12 @@ function pickBestTranslationSource(subs, { videoFilename, contentType, ref }) {
         const isExact = !!(exactOsIds && s.id && exactOsIds.has(s.id));
         const tier = getSubtitleReleaseTier(s, videoParsed, contentType || 'series');
         const isEng = s.lang && sameLanguage('eng', s.lang) ? 1 : 0;
-        const isPalOutlier = /[-.]GDR\b/i.test(s.fileName || s.releaseName || '') && !/[-.]GDR\b/i.test(videoFilename || '');
-        const isHi = Boolean(s.isHI || /[\s._-](?:HI|SDH|CC)(?:[\s._-]|$)/i.test(`${s.fileName || ''} ${s.releaseName || ''} ${s.label || ''}`));
-        const score = (isExact ? 1000 : 0) + tier * 200 + isEng * 50 - (isPalOutlier ? 80 : 0) - (isHi ? 15 : 0);
+        const nameBlob = `${s.fileName || ''} ${s.releaseName || ''}`;
+        const cutScore = hasFilename ? scoreCutCompatibility(videoFilename, nameBlob) * 3 : 0;
+        const isMultiEp = multiEpRe.test(nameBlob);
+        const isPalOutlier = /[-.]GDR\b/i.test(nameBlob) && !/[-.]GDR\b/i.test(videoFilename || '');
+        const isHi = Boolean(s.isHI || /[\s._-](?:HI|SDH|CC)(?:[\s._-]|$)/i.test(`${nameBlob} ${s.label || ''}`));
+        const score = (isExact ? 1000 : 0) + tier * 200 + isEng * 50 + cutScore - (isMultiEp ? 120 : 0) - (isPalOutlier ? 80 : 0) - (isHi ? 15 : 0);
         if (score > bestScore) {
             bestScore = score;
             best = s;
@@ -478,7 +496,14 @@ function pickBestTranslationSource(subs, { videoFilename, contentType, ref }) {
     return best;
 }
 
-function findReferenceEnglishSub(subs, ref, fallbackEng) {
+function findReferenceEnglishSub(subs, ref, fallbackEng, videoFilename = '') {
+    if (fallbackEng && ref && ref.refName && videoFilename) {
+        const refCut = scoreCutCompatibility(videoFilename, ref.refName);
+        const fbCut = scoreCutCompatibility(videoFilename, `${fallbackEng.fileName || ''} ${fallbackEng.releaseName || ''}`);
+        if (refCut <= -30 && fbCut >= 0) {
+            return fallbackEng;
+        }
+    }
     if (ref && ref.refName) {
         const fileIdMatch = String(ref.refName).match(/\/file\/(\d+)/);
         const refFileId = fileIdMatch ? fileIdMatch[1] : null;
@@ -512,7 +537,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     const canAi = hasAnyAiKey && aiTranslateMode !== 'off' && (!hasArabic || aiTranslateMode === 'always');
 
     const fallbackBestEng = pickBestTranslationSource(subs, { videoFilename: filename, contentType: parsed.type, ref });
-    let bestEng = findReferenceEnglishSub(subs, ref, fallbackBestEng) || fallbackBestEng;
+    let bestEng = findReferenceEnglishSub(subs, ref, fallbackBestEng, filename) || fallbackBestEng;
 
     if (!bestEng && ref && ref.refUrl) {
         bestEng = {
@@ -556,7 +581,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
 
     // Add 1 clean Bilingual (Arabic + English) option when user configured both Arabic & English OR enabled bilingualDefault
     if (wantsEnglish || (parsedConfig && parsedConfig.bilingualDefault)) {
-        const refEng = findReferenceEnglishSub(subs, ref, bestEng);
+        const refEng = findReferenceEnglishSub(subs, ref, bestEng, filename);
         if (canAi && bestEng && bestEng.url) {
             // Prefer Gemini AI Bilingual (exact 1-to-1 timestamps, shares cached AI translation, never hits 404 multi-ep packs)
             const rawEngUrl = extractOsUrl(bestEng.url) || bestEng.url;
@@ -603,7 +628,10 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     }
 
     // Group Arabic tracks at the top:
-    //   1) Clean Human Arabic -> 2) Demoted external AI Arabic (unless hidden) -> 3) SubSense AI & Bilingual -> 4) Other languages
+    //   1) Clean Human Arabic (ranked by exact hash, release tier, cut compatibility)
+    //   2) Demoted external AI Arabic (unless hidden)
+    //   3) SubSense AI & Bilingual
+    //   4) Other languages
     const arHuman = [];
     const arExtAi = [];
     const others = [];
@@ -618,7 +646,52 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
             others.push(s);
         }
     }
-    return [...arHuman, ...arExtAi, ...extra, ...others];
+
+    const hasFilename = isRealFilename(filename);
+    const videoParsed = hasFilename ? adaptForMatcher(filename) : null;
+    const exactOsIds = (ref && ref.exactOsIds) || null;
+    const hasRef = Boolean(ref && (ref.hasCachedStarts || ref.refUrl));
+    const multiEpRe = /\b(?:\d+x\d+\s*[-+&]\s*\d+|s\d{1,2}e\d{1,3}\s*[-+&]\s*e?\d{1,3}|complete|season[\s._-]?\d+)\b/i;
+
+    const scoreArabicCandidate = (s) => {
+        if (!s) return -9999;
+        const nameBlob = `${s.fileName || ''} ${s.releaseName || ''}`;
+        const isExact = !!(exactOsIds && s.id && exactOsIds.has(s.id));
+        const tier = videoParsed ? getSubtitleReleaseTier(s, videoParsed, parsed.type || 'series') : 0;
+        const cut = hasFilename ? scoreCutCompatibility(filename, nameBlob) * 4 : 0;
+        const isMulti = multiEpRe.test(nameBlob);
+        const isHi = Boolean(s.isHI || /[\s._-](?:HI|SDH|CC)(?:[\s._-]|$)/i.test(`${nameBlob} ${s.label || ''}`));
+        return (isExact ? 1000 : 0) + tier * 200 + cut - (isMulti ? 150 : 0) - (isHi ? 20 : 0);
+    };
+
+    const rankedArHuman = arHuman
+        .map((s, idx) => ({ s, idx, sc: scoreArabicCandidate(s) }))
+        .sort((a, b) => (b.sc !== a.sc ? b.sc - a.sc : a.idx - b.idx))
+        .map(x => x.s);
+
+    // Promote a unified ⭐ AUTO track at position #1 (USS-style)
+    const promoted = [];
+    const remainingExtra = [...extra];
+    if (rankedArHuman.length > 0) {
+        const topHuman = rankedArHuman[0];
+        const topName = `${topHuman.fileName || ''} ${topHuman.releaseName || ''}`;
+        const topCut = hasFilename ? scoreCutCompatibility(filename, topName) : 0;
+        const aiIdx = remainingExtra.findIndex(e => e._aiTranslate && !e._bilingual);
+        if (topCut <= -30 && !hasRef && aiIdx !== -1) {
+            const [aiTrack] = remainingExtra.splice(aiIdx, 1);
+            promoted.push({ ...aiTrack, _isAutoBest: true });
+        } else {
+            rankedArHuman[0] = { ...topHuman, _isAutoBest: true };
+        }
+    } else if (remainingExtra.length > 0) {
+        const aiIdx = remainingExtra.findIndex(e => e._aiTranslate && !e._bilingual);
+        if (aiIdx !== -1) {
+            const [aiTrack] = remainingExtra.splice(aiIdx, 1);
+            promoted.push({ ...aiTrack, _isAutoBest: true });
+        }
+    }
+
+    return [...promoted, ...rankedArHuman, ...arExtAi, ...remainingExtra, ...others];
 }
 
 function buildCustomSubtitleEntries(rows, languages) {
@@ -722,7 +795,8 @@ async function finalizeSubtitlesResponse(subtitles, ctx) {
         recordRecentTitleRef(ctx.parsed.imdbId, ctx.parsed.season, ctx.parsed.episode, ref);
     }
     const augmented = await maybeInjectExtraTracks(uniqueSubtitles, ctx, ref);
-    const wrapped = applyStreamingServerWrap(augmented, ctx.userAgent);
+    const syncActive = process.env.ENABLE_SUBTITLE_SYNC !== 'false' && (ctx.parsedConfig ? ctx.parsedConfig.autoSync !== false : true);
+    const wrapped = syncActive ? augmented : applyStreamingServerWrap(augmented, ctx.userAgent);
     const proxied = applySyncProxy(wrapped, {
         videoFilename: ctx.filename,
         videoHash: ctx.videoHash,

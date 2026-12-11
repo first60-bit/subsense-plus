@@ -9,7 +9,7 @@ const packageJson = require('./package.json');
  */
 function generateDescription(config = {}) {
     if (!config.languages || config.languages.length === 0) {
-        return 'SubSense+ v4.4 — Smart subtitle aggregator with commercial-break & TorBox sync, TMDB/TVDB/IMDb/Kitsu support, Gemini AI + Bilingual subtitles, Arabic RTL/encoding repair, OpenSubtitles V3, TheSubtitleDB, SubSource, SubDL & Moviesubtitles.';
+        return 'SubSense+ v4.5 — Smart subtitle aggregator with commercial-break & TorBox sync, TMDB/TVDB/IMDb/Kitsu support, Gemini AI + Bilingual subtitles, Arabic RTL/encoding repair, OpenSubtitles V3, TheSubtitleDB, SubSource, SubDL & Moviesubtitles.';
     }
     
     const languageNames = config.languages.map(code => getLanguageName(code)).filter(Boolean);

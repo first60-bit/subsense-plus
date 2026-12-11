@@ -3,7 +3,7 @@
 const { log, capTo } = require('../utils');
 const { metaDb } = require('../infra/db');
 const { adaptForMatcher } = require('../utils/mediaParser');
-const { calculateParsedSimilarity, isRealFilename } = require('../utils/filenameMatcher');
+const { calculateParsedSimilarity, isRealFilename, extractCutProfile, scoreCutCompatibility } = require('../utils/filenameMatcher');
 const { parseSrtTs, parseVttTs } = require('./timingAdjuster');
 
 const OS_BASE_URL = 'https://rest.opensubtitles.org';
@@ -450,7 +450,7 @@ function buildPiecewiseMapper(anchors, scale, subStarts) {
 
 function buildSpeechVec(intervals, scale = 1.0, binMs = 500) {
     const endMs = intervals.length ? intervals[intervals.length - 1][1] * scale : 0;
-    const len = Math.ceil((endMs + 260000) / binMs) + 20;
+    const len = Math.ceil((endMs + 320000) / binMs) + 20;
     const vec = new Float32Array(len);
     for (const [s0, e0] of intervals) {
         const s = Math.floor((s0 * scale) / binMs);
@@ -720,8 +720,8 @@ function findPiecewiseAlignment(subInput, refInput) {
 
     const WIN = 45;
     const STEP = 14;
-    const minShiftB = Math.round(-35000 / BIN_MS);
-    const maxShiftB = Math.round(75000 / BIN_MS);
+    const minShiftB = Math.round(-120000 / BIN_MS);
+    const maxShiftB = Math.round(180000 / BIN_MS);
 
     for (const scale of scalesToTry) {
         const subGrid = buildSpeechVec(subIntervals, scale, BIN_MS);
@@ -749,11 +749,10 @@ function findPiecewiseAlignment(subInput, refInput) {
             if (subNorm2 < 1e-4) continue;
             const subNorm = Math.sqrt(subNorm2);
 
-            const cands = [];
             const maxPad = Math.floor(wLen * 0.40);
-            for (let sh = minShiftB; sh <= maxShiftB; sh++) {
+            const evalShift = (sh) => {
                 const rStart = wStartB + sh;
-                if (rStart < -maxPad || rStart + wLen > refGrid.length + maxPad) continue;
+                if (rStart < -maxPad || rStart + wLen > refGrid.length + maxPad) return null;
                 let dot = 0, rSum = 0, rSum2 = 0;
                 for (let k = 0; k < wLen; k++) {
                     const rIdx = rStart + k;
@@ -763,15 +762,44 @@ function findPiecewiseAlignment(subInput, refInput) {
                     dot += subCentered[k] * rv;
                 }
                 const rVar = Math.max(1e-4, rSum2 - (rSum * rSum) / wLen);
-                cands.push({ sh, offsetMs: sh * BIN_MS, corr: dot / (subNorm * Math.sqrt(rVar)) });
+                return { sh, offsetMs: sh * BIN_MS, corr: dot / (subNorm * Math.sqrt(rVar)) };
+            };
+
+            // 2-stage coarse-to-fine scan over [-120s .. +180s]
+            const coarseCands = [];
+            const evaluated = new Set();
+            for (let sh = minShiftB; sh <= maxShiftB; sh += 2) {
+                evaluated.add(sh);
+                const c = evalShift(sh);
+                if (c) coarseCands.push(c);
+            }
+            coarseCands.sort((a, b) => b.corr - a.corr);
+            const coarsePeaks = [];
+            for (const c of coarseCands) {
+                if (coarsePeaks.every(p => Math.abs(p.sh - c.sh) >= 4)) {
+                    coarsePeaks.push(c);
+                    if (coarsePeaks.length >= 20) break;
+                }
+            }
+
+            const cands = [...coarsePeaks];
+            for (const pk of coarsePeaks) {
+                const loSh = Math.max(minShiftB, pk.sh - 2);
+                const hiSh = Math.min(maxShiftB, pk.sh + 2);
+                for (let sh = loSh; sh <= hiSh; sh++) {
+                    if (evaluated.has(sh)) continue;
+                    evaluated.add(sh);
+                    const c = evalShift(sh);
+                    if (c) cands.push(c);
+                }
             }
 
             cands.sort((a, b) => b.corr - a.corr);
             const peaks = [];
             for (const c of cands) {
-                if (peaks.every(p => Math.abs(p.sh - c.sh) > 5)) {
+                if (peaks.every(p => Math.abs(p.sh - c.sh) > 4)) {
                     peaks.push(c);
-                    if (peaks.length >= 16) break;
+                    if (peaks.length >= 18) break;
                 }
             }
             if (peaks.length > 0) {
@@ -788,7 +816,7 @@ function findPiecewiseAlignment(subInput, refInput) {
         const dp = windows.map(w => w.cands.map(() => ({ best: -Infinity, prev: -1 })));
         for (let j = 0; j < windows[0].cands.length; j++) {
             const c = windows[0].cands[j];
-            dp[0][j].best = (c.offsetMs < -25000 || c.offsetMs > 45000) ? -Infinity : (c.corr * 100 - Math.abs(c.offsetMs) * 0.0004);
+            dp[0][j].best = (c.offsetMs < -115000 || c.offsetMs > 175000) ? -Infinity : (c.corr * 100 - Math.abs(c.offsetMs) * 0.0004);
         }
 
         for (let i = 1; i < windows.length; i++) {
@@ -799,7 +827,7 @@ function findPiecewiseAlignment(subInput, refInput) {
                     if (dp[i - 1][p].best === -Infinity) continue;
                     const prev = windows[i - 1].cands[p];
                     const delta = cur.offsetMs - prev.offsetMs;
-                    if (delta < -dt * 0.45 || Math.abs(delta) > 30000) continue;
+                    if (delta < -dt * 0.55 || Math.abs(delta) > 95000) continue;
                     let pen = Math.abs(delta) <= 1000
                         ? Math.abs(delta) * 0.0005
                         : (10 + Math.abs(delta) * 0.0006);
@@ -904,6 +932,15 @@ function findPiecewiseAlignment(subInput, refInput) {
     return best;
 }
 
+function countUnshiftedMatches(subStarts, refStarts) {
+    let hits = 0;
+    for (const t of subStarts) {
+        const idx = nearestIndex(refStarts, t);
+        if (Math.abs(refStarts[idx] - t) <= 450) hits++;
+    }
+    return hits;
+}
+
 /**
  * Find optimal alignment (global linear first; if cuts/commercial breaks exist, speech-activity DP piecewise).
  */
@@ -912,25 +949,38 @@ function findBestAlignment(subInput, refInput) {
     const refIntervals = normalizeIntervals(refInput);
     const subStarts = subIntervals.map(iv => iv[0]);
     const refStarts = refIntervals.map(iv => iv[0]);
+    if (subStarts.length < 12 || refStarts.length < 12) return null;
+
+    const minLen = Math.min(subStarts.length, refStarts.length);
+    const zeroMatched = countUnshiftedMatches(subStarts, refStarts);
+    const gateAlignment = (cand) => {
+        if (!cand) return null;
+        const largeShift = Math.abs(cand.offsetMs || 0) >= 500 || Math.abs((cand.scaleFactor || 1) - 1.0) >= 0.002;
+        if (largeShift && zeroMatched >= 0.72 * minLen && cand.matched < Math.ceil(zeroMatched * 1.08)) {
+            log('debug', `[refSync] safety gate kept unshifted timing (zeroMatched=${zeroMatched}/${minLen}, cand=${cand.matched})`);
+            return null;
+        }
+        return cand;
+    };
 
     const globalBest = findGlobalAlignment(subStarts, refStarts);
-    const minLen = Math.min(subStarts.length, refStarts.length);
 
-    // Sparse MKV anchor references (< 60 cues across 3-4 seeked windows) are designed for global linear/FPS alignment
+    // Sparse MKV anchor references (< 60 cues across 3-5 seeked windows) are designed for global linear/FPS alignment
     if (refStarts.length < 60) {
-        return globalBest;
+        return gateAlignment(globalBest);
     }
 
     if (globalBest && globalBest.matched >= 0.72 * minLen && globalBest.medianErrMs <= 200) {
-        return globalBest;
+        return gateAlignment(globalBest);
     }
 
     const piecewiseBest = findPiecewiseAlignment(subIntervals, refIntervals);
-    if (piecewiseBest && (!globalBest || piecewiseBest.matched >= Math.ceil(globalBest.matched * 1.1) || piecewiseBest.avgCorr >= 0.42)) {
-        return piecewiseBest;
+    if (piecewiseBest && piecewiseBest.inlierRatio >= 0.26 && piecewiseBest.avgCorr >= 0.34 &&
+        (!globalBest || piecewiseBest.matched >= Math.ceil(globalBest.matched * 1.12) || (piecewiseBest.avgCorr >= 0.44 && piecewiseBest.matched > globalBest.matched))) {
+        return gateAlignment(piecewiseBest);
     }
 
-    return globalBest;
+    return gateAlignment(globalBest);
 }
 
 function alignToReference(subContent, format, refData) {
@@ -1093,8 +1143,9 @@ function parseLastTsSec(ts) {
     return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
 }
 
-function pickSourceFallbackCandidate(engEntries, videoParsed, contentType) {
+function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, videoFilename = '') {
     const type = contentType || 'series';
+    const videoCut = extractCutProfile(videoFilename);
     const parsedAll = [];
     let count25 = 0;
     let countNtsc = 0;
@@ -1115,7 +1166,8 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType) {
         const isExplicitNtsc = !Number.isNaN(fpsVal) && (Math.abs(fpsVal - 23.976) < 0.25 || Math.abs(fpsVal - 24) < 0.2 || Math.abs(fpsVal - 29.97) < 0.2);
         if (isExplicit25) { count25++; dl25 += dlCnt + 1; }
         if (isExplicitNtsc) { countNtsc++; dlNtsc += dlCnt + 1; }
-        parsedAll.push({ entry, name, subParsed, tier, lastSec, isExplicit25, isExplicitNtsc });
+        const cut = extractCutProfile(name);
+        parsedAll.push({ entry, name, subParsed, tier, lastSec, isExplicit25, isExplicitNtsc, cut });
     }
 
     const srcMatches = parsedAll.filter(x => x.tier >= 1);
@@ -1146,13 +1198,23 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType) {
         pool = normalMatches.length > 0 ? normalMatches : srcMatches;
     }
 
+    if (videoCut.regionCut) {
+        const sameOrNeutral = pool.filter(x => !x.cut.regionCut || x.cut.regionCut === videoCut.regionCut);
+        if (sameOrNeutral.length > 0) pool = sameOrNeutral;
+    }
+    if (!videoCut.isMultiEp) {
+        const singleEp = pool.filter(x => !x.cut.isMultiEp);
+        if (singleEp.length > 0) pool = singleEp;
+    }
+
     let bestEntry = null;
     let bestRank = -1;
     for (const item of pool) {
         const sim = calculateParsedSimilarity(videoParsed, item.subParsed, type);
         const dl = Math.min(20, Math.log10((parseInt(item.entry.SubDownloadsCnt, 10) || 0) + 1) * 4);
         const ungroupedBonus = !item.subParsed.group ? 40 : 0;
-        const rank = item.tier * 100 + ungroupedBonus + sim + dl;
+        const cutDelta = scoreCutCompatibility(videoFilename, item.name);
+        const rank = item.tier * 100 + ungroupedBonus + sim + dl + cutDelta;
         if (rank > bestRank) {
             bestRank = rank;
             bestEntry = item.entry;
@@ -1303,8 +1365,8 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
         const t0 = Date.now();
         try {
             if (!job.torboxApiKey && !job.isOwner) return null;
-            // Yield 2.5s first so the video player fills its initial startup buffer with zero contention
-            await new Promise((r) => setTimeout(r, 2500));
+            // Brief yield so the video player fills its initial startup buffer without delaying TorBox/AI sync
+            await new Promise((r) => setTimeout(r, job.torboxApiKey ? 600 : 1200));
             if (abortController.signal.aborted) return null;
             const ex = require('./embeddedExtractor');
             let f = null;
@@ -1334,9 +1396,9 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
                 return null;
             }
             const srt = await ex.extractSparseTrackAsSrt(f.url, authHeader, track.index, probe.durationSec, {
-                maxCuesPerWindow: 5,
-                maxSpanSec: 16,
-                windowTimeoutMs: 4000,
+                maxCuesPerWindow: 6,
+                maxSpanSec: 18,
+                windowTimeoutMs: 3500,
                 signal: abortController.signal
             });
             if (abortController.signal.aborted) return null;
@@ -1519,7 +1581,8 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
             if (tier < 2) continue;
             const sim = calculateParsedSimilarity(videoParsed, subParsed, contentType || 'series');
             const dl = Math.min(20, Math.log10((parseInt(entry.SubDownloadsCnt, 10) || 0) + 1) * 4);
-            const rank = tier * 100 + sim + dl;
+            const cutDelta = scoreCutCompatibility(videoFilename, name);
+            const rank = tier * 100 + sim + dl + cutDelta;
             if (rank > bestRank) {
                 bestRank = rank;
                 bestEntry = entry;
@@ -1567,7 +1630,7 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
                 fromHash: false
             };
         } else {
-            const bestSrc = pickSourceFallbackCandidate(engEntries, videoParsed, contentType);
+            const bestSrc = pickSourceFallbackCandidate(engEntries, videoParsed, contentType, videoFilename);
             if (bestSrc) {
                 const fmt = (bestSrc.SubFormat || 'srt').toLowerCase();
                 fallbackRefFps = parseFloat(bestSrc.MovieFPS) || 0;

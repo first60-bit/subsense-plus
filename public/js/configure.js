@@ -1326,7 +1326,7 @@ const I18N = {
         btnTest: 'Test',
         statusOptional: 'Optional',
         statusNotConf: 'Not configured',
-        providersCardTitle: 'Supported Subtitle Engines (v4.4)',
+        providersCardTitle: 'Supported Subtitle Engines (v4.5)',
         providersCardSub: 'Aggregates, cleans, repairs Arabic encoding, and frame-syncs subtitles across 13 sources:',
         statusCardTitle: 'Live Service & Providers Status',
         statusRefresh: 'Refresh',
@@ -1825,7 +1825,7 @@ async function validateOpenrouterApiKey(apiKey, silent = false) {
     }
 }
 
-// === Live Service & Providers Status (v4.4.0) ===
+// === Live Service & Providers Status (v4.5.0) ===
 async function loadServiceStatus() {
     const summaryEl = document.getElementById('serviceSummaryPills');
     const gridEl = document.getElementById('providerStatusGrid');

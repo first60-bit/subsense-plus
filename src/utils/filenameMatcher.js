@@ -90,6 +90,48 @@ function calculateParsedSimilarity(videoParsed, subtitleParsed, contentType = 's
 // downloadCount becomes the primary sort signal
 const MIN_FILENAME_SCORE = 10;
 
+/**
+ * Extract regional broadcast cut, edition, repack, FPS family, and multi-episode hints
+ * so conflicting releases (e.g. ITV UK 25fps vs PBS Masterpiece US 23.976fps) are separated.
+ */
+function extractCutProfile(name) {
+    const s = String(name || '');
+    const regionCut = /\b(?:itv|bbc|ch4|channel[\s._-]?4|sky|uk|gb|britbox|iplayer)\b/i.test(s)
+        ? 'uk'
+        : (/\b(?:pbs|masterpiece|us|usa|hbo|amc|showtime|starz|cw|nbc|cbs|abc|fox)\b/i.test(s) ? 'us' : null);
+    const edition = /\b(?:extended|ext|uncut|unrated|directors?[\s._-]?cut|final[\s._-]?cut|ultimate[\s._-]?cut)\b/i.test(s)
+        ? 'extended'
+        : (/\btheatrical\b/i.test(s) ? 'theatrical' : null);
+    const isRepack = /\b(?:repack|proper|rerip|real)\b/i.test(s);
+    const fpsFamily = /\b(?:25\s*fps|pal|pdtv|dvb)\b/i.test(s)
+        ? 'pal'
+        : (/\b(?:23\.?976|24\s*fps|ntsc|bluray|blu-ray|bdrip|remux|web-dl|webdl|webrip|amzn|nf|dsnp|atvp)\b/i.test(s) ? 'ntsc' : null);
+    const isMultiEp = /\b(?:\d+x\d+\s*[-+&]\s*\d+|s\d{1,2}e\d{1,3}\s*[-+&]\s*e?\d{1,3}|complete|season[\s._-]?\d+)\b/i.test(s);
+    return { regionCut, edition, isRepack, fpsFamily, isMultiEp };
+}
+
+function scoreCutCompatibility(videoName, subName) {
+    if (!videoName || !subName) return 0;
+    const v = extractCutProfile(videoName);
+    const s = extractCutProfile(subName);
+    let delta = 0;
+    if (v.regionCut && s.regionCut) {
+        delta += (v.regionCut === s.regionCut) ? 25 : -40;
+    }
+    if (v.edition && s.edition) {
+        delta += (v.edition === s.edition) ? 20 : -35;
+    } else if (v.edition === 'extended' || s.edition === 'extended') {
+        delta -= 15;
+    }
+    if (v.isRepack && s.isRepack) delta += 8;
+    else if (v.isRepack !== s.isRepack) delta -= 4;
+    if (v.fpsFamily && s.fpsFamily) {
+        delta += (v.fpsFamily === s.fpsFamily) ? 6 : -18;
+    }
+    if (s.isMultiEp && !v.isMultiEp) delta -= 25;
+    return delta;
+}
+
 /** Sort subtitles by how well their names match the video filename. */
 function sortByFilenameSimilarity(subtitles, videoFilename, contentType = 'series') {
     if (!Array.isArray(subtitles) || subtitles.length === 0) return subtitles;
@@ -107,20 +149,24 @@ function sortByFilenameSimilarity(subtitles, videoFilename, contentType = 'serie
 
         let score = 0;
         if (candidates.length > 0) {
-            score = Math.max(...candidates.map(c =>
-                calculateParsedSimilarity(videoParsed, adaptForMatcher(c), contentType)));
+            score = Math.max(...candidates.map(c => {
+                const base = calculateParsedSimilarity(videoParsed, adaptForMatcher(c), contentType);
+                if (base < 0) return base;
+                return base + scoreCutCompatibility(videoFilename, c);
+            }));
         } else {
             const matchString = sub.releaseInfo || sub.release || sub.id || sub.SubFileName || '';
-            score = calculateParsedSimilarity(videoParsed, adaptForMatcher(matchString), contentType);
+            const base = calculateParsedSimilarity(videoParsed, adaptForMatcher(matchString), contentType);
+            score = base < 0 ? base : (base + scoreCutCompatibility(videoFilename, matchString));
         }
 
         return { subtitle: sub, score, originalIndex };
     });
 
     scored.sort((a, b) => {
-        // 3-tier scoring: >=MIN -> real match, 0..MIN -> no match (DL fallback), <0 -> wrong content (last)
-        const scoreA = a.score < 0 ? -1 : (a.score >= MIN_FILENAME_SCORE ? a.score : 0);
-        const scoreB = b.score < 0 ? -1 : (b.score >= MIN_FILENAME_SCORE ? b.score : 0);
+        // 3-tier scoring: >=MIN -> real match, 0..MIN -> no match (DL fallback), <0 -> wrong content / conflicting cut (last)
+        const scoreA = a.score < 0 ? a.score : (a.score >= MIN_FILENAME_SCORE ? a.score : 0);
+        const scoreB = b.score < 0 ? b.score : (b.score >= MIN_FILENAME_SCORE ? b.score : 0);
 
         if (scoreB !== scoreA) return scoreB - scoreA;
         const dlA = a.subtitle.downloadCount || 0;
@@ -136,5 +182,7 @@ function sortByFilenameSimilarity(subtitles, videoFilename, contentType = 'serie
 module.exports = {
     isRealFilename,
     sortByFilenameSimilarity,
-    calculateParsedSimilarity
+    calculateParsedSimilarity,
+    extractCutProfile,
+    scoreCutCompatibility
 };

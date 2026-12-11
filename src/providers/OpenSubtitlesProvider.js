@@ -106,6 +106,15 @@ class OpenSubtitlesProvider extends BaseProvider {
         }
 
         const expected = expectedPromise ? await expectedPromise : null;
+        const v3Subs = await v3Promise;
+        const v3UrlByFileId = new Map();
+        for (const item of v3Subs) {
+            if (!item || !item.url) continue;
+            const m = String(item.url).match(/\/file\/(\d+)/);
+            if (m && !v3UrlByFileId.has(m[1])) {
+                v3UrlByFileId.set(m[1], item.url);
+            }
+        }
         const results = [];
         const seenIds = new Set();
         let otherEpisodes = 0;
@@ -134,7 +143,7 @@ class OpenSubtitlesProvider extends BaseProvider {
             }
 
             const fmt = (entry.SubFormat || 'srt').toLowerCase();
-            const downloadUrl = this._buildDownloadUrl(entry.SubDownloadLink, fmt);
+            const downloadUrl = v3UrlByFileId.get(String(id)) || this._buildDownloadUrl(entry.SubDownloadLink, fmt);
 
             results.push(new SubtitleResult({
                 id: `os-${id}`,
@@ -154,8 +163,7 @@ class OpenSubtitlesProvider extends BaseProvider {
             }));
         }
 
-        // Merge non-duplicate OpenSubtitles V3 tracks (hosted on subs*.strem.io in clean UTF-8)
-        const v3Subs = await v3Promise;
+        // Merge remaining non-duplicate OpenSubtitles V3 tracks (hosted on subs*.strem.io in clean UTF-8)
         let v3Added = 0;
         const v3PerLang = new Map();
         for (const item of v3Subs) {

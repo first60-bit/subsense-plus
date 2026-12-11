@@ -579,7 +579,7 @@ async function extractSparseTrackAsSrt(fileUrl, authHeader, streamIndex, duratio
         return normalizeSubtitleText(raw);
     }
 
-    const baseFractions = dur >= 500 ? [0.12, 0.50, 0.84] : [0.15, 0.65];
+    const baseFractions = dur >= 500 ? [0.08, 0.28, 0.50, 0.72, 0.90] : [0.15, 0.65];
     const chunks = [];
     let totalCueCount = 0;
 
