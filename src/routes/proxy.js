@@ -26,7 +26,7 @@ const { Agent, buildConnector, setGlobalDispatcher } = require('undici');
 const { log } = require('../../src/utils');
 const { warpFetch } = require('../utils/warpFetch');
 const { subdlFetch, recordArchiveMiss } = require('../utils/subdlFetch');
-const { withoutSubdlKey, SUBDL_PROXY_PATH } = require('../utils/format');
+const { withoutSubdlKey, SUBDL_PROXY_PATH, getAutoFallbacks } = require('../utils/format');
 const { redis, isHealthy, safe } = require('../infra/redis');
 const {
     isZipBuffer,
@@ -1046,7 +1046,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v17:${digest}`;
+    return `sync:v18:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1148,6 +1148,8 @@ router.get('/sync-proxy', async (req, res) => {
     const biStyle = req.query.bs ? String(req.query.bs).toLowerCase() : 'gold';
     const easternDigits = req.query.dig === '1';
     const ork = req.query.ork ? String(req.query.ork) : '';
+    const fbId = req.query.fb ? String(req.query.fb) : '';
+    const autoFallbacks = (fbId && translate !== 'ara') ? (getAutoFallbacks(fbId) || []) : [];
 
     if (!rawUrl) {
         return res.status(400).json({ error: 'Missing url parameter' });
@@ -1241,18 +1243,31 @@ router.get('/sync-proxy', async (req, res) => {
 
         const biEnTarget = (bi && translate !== 'ara') ? (enurl || effectiveRefUrl) : '';
         const [subContentRaw, refStarts, enRaw] = await Promise.all([
-            fetchViaInternalSubtitleProxy(normalizedUrl, 20000),
+            fetchViaInternalSubtitleProxy(normalizedUrl, 20000).catch((err) => (
+                autoFallbacks.length > 0 ? { __fetchErr: err } : Promise.reject(err)
+            )),
             preResolvedMkvStarts
                 ? Promise.resolve(preResolvedMkvStarts)
                 : (effectiveRefKey ? resolveReferenceStarts(effectiveRefKey, effectiveRefUrl || null) : Promise.resolve(null)),
             biEnTarget ? fetchViaInternalSubtitleProxy(new URL(biEnTarget).href, 12000).catch(() => null) : Promise.resolve(null)
         ]);
 
-        let format = detectSubFormat(subContentRaw);
-        let subContent = (format === 'srt' || format === 'vtt') ? cleanSubtitleAds(subContentRaw, format) : subContentRaw;
-        if (translate !== 'ara' && !keepSdh && (format === 'srt' || format === 'vtt')) {
-            subContent = cleanHumanSdh(subContent, format);
-        }
+        const prepareCandidate = (rawText) => {
+            const fmt = detectSubFormat(rawText);
+            let txt = (fmt === 'srt' || fmt === 'vtt') ? cleanSubtitleAds(rawText, fmt) : rawText;
+            if (translate !== 'ara' && !keepSdh && (fmt === 'srt' || fmt === 'vtt')) {
+                txt = cleanHumanSdh(txt, fmt);
+            }
+            const cueCount = (fmt === 'srt' || fmt === 'vtt') ? extractCueIntervals(txt, fmt).length : 100;
+            return { content: txt, format: fmt, cueCount };
+        };
+
+        const primaryFailed = Boolean(subContentRaw && subContentRaw.__fetchErr);
+        const primaryPrep = primaryFailed ? null : prepareCandidate(subContentRaw);
+        let format = primaryPrep ? primaryPrep.format : 'srt';
+        let subContent = primaryPrep ? primaryPrep.content : '';
+        let activeSubfile = subfile ? String(subfile) : '';
+        let autoFallbackTag = '';
         let rawEnglishForBi = null;
         let sourceEngForRetiming = null;
         let reusedEpisodeCache = false;
@@ -1394,26 +1409,23 @@ router.get('/sync-proxy', async (req, res) => {
 
         let piecewiseAligned = null;
 
-        // 1. Try Reference-Based Alignment (unless user explicitly disabled autoSync)
-        let activeRefStarts = noSync ? null : resolvedRefStarts;
-        if (activeRefStarts && activeRefStarts.length >= 12) {
+        // 1. Try Reference-Based Alignment (with silent AUTO fallback if primary fails/empty/misaligned)
+        const alignCandidate = async (candContent, candFormat, refStartsList, refKeyStr) => {
+            if (!refStartsList || refStartsList.length < 12) return null;
             let aligned = null;
-            if (activeRefStarts.length < 60 && refkey && String(refkey) !== effectiveRefKey) {
-                // Sparse MKV (<60 cues) cannot run commercial-break piecewise sync;
-                // align against dense text ref FIRST, then compose dense -> sparseMKV cleanly!
+            if (refStartsList.length < 60 && refkey && String(refkey) !== refKeyStr) {
                 const denseStarts = await resolveReferenceStarts(String(refkey), refurl ? String(refurl) : null);
                 if (denseStarts && denseStarts.length >= 40) {
-                    aligned = alignToReference(subContent, format, denseStarts);
+                    aligned = alignToReference(candContent, candFormat, denseStarts);
                     if (aligned) {
-                        // Align sparseMKV -> dense (so 100% of sparse MKV cues are sampled) and invert to dense -> sparseMKV
                         let s2 = null;
                         let o2 = null;
-                        const invAdj = findBestAlignment(activeRefStarts, denseStarts);
+                        const invAdj = findBestAlignment(refStartsList, denseStarts);
                         if (invAdj && invAdj.mode === 'global' && invAdj.scaleFactor > 0.9) {
                             s2 = 1.0 / invAdj.scaleFactor;
                             o2 = Math.round(-(invAdj.offsetMs || 0) / invAdj.scaleFactor);
                         } else {
-                            const fwdAdj = findBestAlignment(denseStarts, activeRefStarts);
+                            const fwdAdj = findBestAlignment(denseStarts, refStartsList);
                             if (fwdAdj && fwdAdj.mode === 'global') {
                                 s2 = fwdAdj.scaleFactor || 1.0;
                                 o2 = fwdAdj.offsetMs || 0;
@@ -1437,36 +1449,101 @@ router.get('/sync-proxy', async (req, res) => {
                                 };
                             }
                         } else {
-                            // OpenSubtitles dense ref does not map cleanly onto the real MKV cues (different cut/FPS);
-                            // discard it so we align directly against the MKV ground-truth reference below.
-                            log('info', `[sync-proxy] dense->mkv composition failed for ${effectiveRefKey}; falling back to direct MKV alignment`);
+                            log('info', `[sync-proxy] dense->mkv composition failed for ${refKeyStr}; falling back to direct MKV alignment`);
                             aligned = null;
                         }
                     }
                 }
             }
             if (!aligned) {
-                aligned = alignToReference(subContent, format, activeRefStarts);
+                aligned = alignToReference(candContent, candFormat, refStartsList);
             }
-            if (aligned) {
-                const mkvTag = Number.isFinite(aligned.mkvComposedOffsetMs) ? `+mkv(${aligned.mkvComposedOffsetMs >= 0 ? '+' : ''}${aligned.mkvComposedOffsetMs}ms)` : '';
-                if (aligned.mode === 'piecewise' && typeof aligned.mapFn === 'function') {
-                    piecewiseAligned = aligned;
-                    scaleFactor = aligned.scaleFactor;
-                    syncLabel = `ref-pw${mkvTag} (${aligned.matched}/${aligned.total}, ${aligned.anchorsCount} segs, s=${aligned.scaleFactor.toFixed(4)})`;
-                } else {
-                    scaleFactor = aligned.scaleFactor;
-                    offsetMs += aligned.offsetMs;
-                    syncLabel = `ref${mkvTag} (${aligned.matched}/${aligned.total}, ${aligned.offsetMs >= 0 ? '+' : ''}${aligned.offsetMs}ms, s=${aligned.scaleFactor.toFixed(4)})`;
+            return aligned;
+        };
+
+        const isGoodAlignment = (al) => Boolean(al && (al.matched >= 15 || al.inlierRatio >= 0.22));
+        const activeRefStarts = noSync ? null : resolvedRefStarts;
+        const primaryTooShort = Boolean(primaryPrep && primaryPrep.cueCount < 10);
+        let aligned = (!primaryFailed && !primaryTooShort && activeRefStarts && activeRefStarts.length >= 12)
+            ? await alignCandidate(subContent, format, activeRefStarts, effectiveRefKey)
+            : null;
+
+        if (autoFallbacks.length > 0 && (primaryFailed || primaryTooShort || (activeRefStarts && activeRefStarts.length >= 12 && !isGoodAlignment(aligned)))) {
+            if (primaryFailed && /internal proxy 404/i.test(String(subContentRaw.__fetchErr.message || ''))) {
+                recordDeadSubtitleUrl(normalizedUrl).catch(() => {});
+            }
+            const fbStart = Date.now();
+            let fallbackBackup = null;
+            let wonFallback = false;
+
+            for (let i = 0; i < autoFallbacks.length && i < 3; i++) {
+                if (Date.now() - fbStart > 12000) break;
+                const fb = autoFallbacks[i];
+                try {
+                    const fbNorm = new URL(fb.url).href;
+                    const fbRaw = await fetchViaInternalSubtitleProxy(fbNorm, 8000);
+                    const fbPrep = prepareCandidate(fbRaw);
+                    if (fbPrep.cueCount < 10) continue;
+                    if (!fallbackBackup) fallbackBackup = { prep: fbPrep, subfile: fb.subfile, idx: i + 2 };
+
+                    if (activeRefStarts && activeRefStarts.length >= 12) {
+                        const fbAligned = await alignCandidate(fbPrep.content, fbPrep.format, activeRefStarts, effectiveRefKey);
+                        if (isGoodAlignment(fbAligned)) {
+                            subContent = fbPrep.content;
+                            format = fbPrep.format;
+                            aligned = fbAligned;
+                            activeSubfile = fb.subfile || activeSubfile;
+                            autoFallbackTag = `auto-fb#${i + 2}`;
+                            wonFallback = true;
+                            log('info', `[sync-proxy] AUTO silent fallback -> candidate #${i + 2} (${fb.subfile || fbNorm.slice(-40)})`);
+                            break;
+                        }
+                    } else {
+                        subContent = fbPrep.content;
+                        format = fbPrep.format;
+                        activeSubfile = fb.subfile || activeSubfile;
+                        autoFallbackTag = `auto-fb#${i + 2}`;
+                        wonFallback = true;
+                        log('info', `[sync-proxy] AUTO silent fallback -> candidate #${i + 2} (${fb.subfile || fbNorm.slice(-40)})`);
+                        break;
+                    }
+                } catch (fbErr) {
+                    log('debug', `[sync-proxy] AUTO fallback #${i + 2} skipped: ${fbErr.message}`);
                 }
-                log('info', `[sync-proxy] ${syncLabel}`);
             }
+
+            if (!wonFallback && primaryFailed) {
+                if (fallbackBackup) {
+                    subContent = fallbackBackup.prep.content;
+                    format = fallbackBackup.prep.format;
+                    activeSubfile = fallbackBackup.subfile || activeSubfile;
+                    autoFallbackTag = `auto-fb#${fallbackBackup.idx}`;
+                } else {
+                    throw subContentRaw.__fetchErr;
+                }
+            }
+        } else if (primaryFailed) {
+            throw subContentRaw.__fetchErr;
+        }
+
+        if (aligned) {
+            const mkvTag = Number.isFinite(aligned.mkvComposedOffsetMs) ? `+mkv(${aligned.mkvComposedOffsetMs >= 0 ? '+' : ''}${aligned.mkvComposedOffsetMs}ms)` : '';
+            if (aligned.mode === 'piecewise' && typeof aligned.mapFn === 'function') {
+                piecewiseAligned = aligned;
+                scaleFactor = aligned.scaleFactor;
+                syncLabel = `ref-pw${mkvTag} (${aligned.matched}/${aligned.total}, ${aligned.anchorsCount} segs, s=${aligned.scaleFactor.toFixed(4)})`;
+            } else {
+                scaleFactor = aligned.scaleFactor;
+                offsetMs += aligned.offsetMs;
+                syncLabel = `ref${mkvTag} (${aligned.matched}/${aligned.total}, ${aligned.offsetMs >= 0 ? '+' : ''}${aligned.offsetMs}ms, s=${aligned.scaleFactor.toFixed(4)})`;
+            }
+            log('info', `[sync-proxy] ${syncLabel}`);
         }
 
         // 2. Fallback to filename FPS detection if reference alignment did not apply
         if (!syncLabel && !noSync) {
-            if (fps === 'auto' && (subfile || vidfile)) {
-                const correction = autoDetectCorrection(subfile || '', vidfile || '');
+            if (fps === 'auto' && (activeSubfile || vidfile)) {
+                const correction = autoDetectCorrection(activeSubfile || '', vidfile || '');
                 if (correction) {
                     scaleFactor = correction.scaleFactor;
                     syncLabel = correction.label;
@@ -1480,6 +1557,9 @@ router.get('/sync-proxy', async (req, res) => {
                     syncLabel = profile.label;
                 }
             }
+        }
+        if (autoFallbackTag) {
+            syncLabel = syncLabel ? `${autoFallbackTag}+${syncLabel}` : autoFallbackTag;
         }
 
         if (piecewiseAligned) {

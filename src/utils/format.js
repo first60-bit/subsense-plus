@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('crypto');
 const { mapStremioToWyzie, mapWyzieToStremio, toCanonical } = require('../../src/languages');
 const { log } = require('../../src/utils');
 const { SUBSRC_KEY_PLACEHOLDER } = require('../cache/response-cache');
@@ -188,6 +189,41 @@ function renderEntries(entries) {
 const PROVIDER_PROXY_RE = /\/api\/(yify|tvsubtitles|subsource|betaseries|opensubtitles|gestdown|animetosho|animetosho-xyz|subdl)\/proxy\//;
 
 /**
+ * In-memory registry of AUTO fallback candidates (short ID passed via &fb= in sync-proxy URL).
+ */
+const autoFallbackMap = new Map();
+const AUTO_FALLBACK_MAX = 500;
+const AUTO_FALLBACK_TTL_MS = 30 * 60 * 1000;
+
+function registerAutoFallbacks(list) {
+    if (!Array.isArray(list) || list.length === 0) return '';
+    const clean = list
+        .filter((x) => x && x.url)
+        .slice(0, 3)
+        .map((x) => ({ url: String(x.url), subfile: String(x.subfile || '') }));
+    if (clean.length === 0) return '';
+    const fbId = crypto.createHash('sha1').update(JSON.stringify(clean)).digest('hex').slice(0, 12);
+    if (autoFallbackMap.size >= AUTO_FALLBACK_MAX && !autoFallbackMap.has(fbId)) {
+        const oldest = autoFallbackMap.keys().next().value;
+        if (oldest !== undefined) autoFallbackMap.delete(oldest);
+    }
+    autoFallbackMap.delete(fbId);
+    autoFallbackMap.set(fbId, { list: clean, ts: Date.now() });
+    return fbId;
+}
+
+function getAutoFallbacks(fbId) {
+    if (!fbId) return null;
+    const hit = autoFallbackMap.get(String(fbId));
+    if (!hit) return null;
+    if (Date.now() - hit.ts > AUTO_FALLBACK_TTL_MS) {
+        autoFallbackMap.delete(String(fbId));
+        return null;
+    }
+    return hit.list;
+}
+
+/**
  * SubSense+ : Wrap a subtitle URL through the sync proxy for timing adjustment & Arabic RTL fix.
  */
 function wrapSyncProxy(url, ctx) {
@@ -224,6 +260,7 @@ function wrapSyncProxy(url, ctx) {
     if (ctx && ctx.biStyle && ctx.biStyle !== 'gold') params.set('bs', String(ctx.biStyle));
     if (ctx && ctx.arabicDigits === 'eastern') params.set('dig', '1');
     if (ctx && ctx.openrouterToken) params.set('ork', String(ctx.openrouterToken));
+    if (ctx && ctx.autoFbId) params.set('fb', String(ctx.autoFbId));
     return `${PROXY_BASE_URL}/api/sync-proxy?${params.toString()}`;
 }
 
@@ -328,5 +365,7 @@ module.exports = {
     legacySubdlKey,
     SUBDL_PROXY_PATH,
     wrapSyncProxy,
+    registerAutoFallbacks,
+    getAutoFallbacks,
     PROXY_BASE_URL
 };

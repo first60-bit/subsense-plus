@@ -4,6 +4,7 @@ const express = require('express');
 const { log } = require('../../src/utils');
 const { providerManager } = require('../providers');
 const { isFullStats, isStatsEnabled, statsDB } = require('../stats');
+const { parseGeminiKeys } = require('../sync/aiTranslator');
 
 let encryptConfig = null;
 let isEncryptionConfigured = () => false;
@@ -217,18 +218,24 @@ router.post('/torbox/validate', async (req, res) => {
 
 router.post('/gemini/validate', async (req, res) => {
     const { apiKey } = req.body || {};
-    if (!apiKey || typeof apiKey !== 'string' || apiKey.trim().length < 20) {
+    const keys = parseGeminiKeys(apiKey);
+    if (keys.length === 0) {
         return res.status(400).json({ valid: false, error: 'Gemini API key required' });
     }
     try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(apiKey.trim())}`;
-        const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
-        if (r.ok) {
-            return res.json({ valid: true });
+        const checks = await Promise.all(keys.map(async (k) => {
+            const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=${encodeURIComponent(k)}`;
+            const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+            if (r.ok) return { ok: true };
+            const body = await r.json().catch(() => null);
+            const msg = (body && body.error && body.error.message) ? body.error.message : `HTTP ${r.status}`;
+            return { ok: false, error: msg };
+        }));
+        const failed = checks.find((c) => !c.ok);
+        if (!failed) {
+            return res.json({ valid: true, keyCount: keys.length });
         }
-        const body = await r.json().catch(() => null);
-        const msg = (body && body.error && body.error.message) ? body.error.message : `HTTP ${r.status}`;
-        return res.json({ valid: false, error: msg });
+        return res.json({ valid: false, error: failed.error, keyCount: keys.length });
     } catch (err) {
         return res.json({ valid: false, error: err.message || 'Connection failed' });
     }

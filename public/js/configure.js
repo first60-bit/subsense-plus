@@ -1649,8 +1649,9 @@ async function validateGeminiApiKey(apiKey, silent = false) {
         if (result.valid) {
             geminiApiKey = apiKey;
             geminiApiKeyValid = true;
-            updateGeminiStatus('valid', '✓ Gemini Ready');
-            if (!silent) showToast(uiLang === 'ar' ? 'تم التحقق من مفتاح Gemini بنجاح!' : 'Gemini API key verified!');
+            const kCount = result.keyCount && result.keyCount > 1 ? ` (${result.keyCount} keys)` : '';
+            updateGeminiStatus('valid', `✓ Gemini Ready${kCount}`);
+            if (!silent) showToast(uiLang === 'ar' ? `تم التحقق من مفتاح Gemini بنجاح${kCount}!` : `Gemini API key verified${kCount}!`);
         } else {
             geminiApiKeyValid = false;
             updateGeminiStatus('invalid', result.error || 'Invalid key');
@@ -1830,7 +1831,7 @@ async function validateOpenrouterApiKey(apiKey, silent = false) {
     }
 }
 
-// === Live Service & Providers Status (v4.5.4) ===
+// === Live Service & Providers Status (v4.6.0) ===
 async function loadServiceStatus() {
     const summaryEl = document.getElementById('serviceSummaryPills');
     const gridEl = document.getElementById('providerStatusGrid');

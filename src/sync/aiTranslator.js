@@ -11,11 +11,47 @@ const DEFAULT_CONTEXT_OVERLAP = 6;
 const DEFAULT_CONCURRENCY = 5;
 const BATCH_TIMEOUT_MS = 35000;
 const MODEL_COOLDOWN_MS = 60 * 1000;
+const DAILY_QUOTA_COOLDOWN_MS = 30 * 60 * 1000;
 const MEM_CACHE_MAX = 80;
 const VOLATILE_QUERY_PARAMS = ['tok', 'tk', 'key', 'k', 'sig', 'exp'];
 
 const modelCooldownUntil = new Map(); // model -> timestamp ms
+const keyModelCooldownUntil = new Map(); // "${keyTag}:${model}" -> timestamp ms
 const inFlightProgress = new Map(); // cacheKey -> { done, total, startedAt }
+let rrKeyCursor = 0;
+
+function parseGeminiKeys(raw) {
+    if (!raw) return [];
+    const seen = new Set();
+    const keys = [];
+    for (const part of String(raw).split(/[\s,;]+/)) {
+        const k = part.trim();
+        if (k.length >= 20 && !seen.has(k)) {
+            seen.add(k);
+            keys.push(k);
+        }
+    }
+    return keys;
+}
+
+function getEffectiveGeminiKeys(userApiKey) {
+    const userKeys = parseGeminiKeys(userApiKey);
+    if (userKeys.length > 0) return userKeys;
+    return parseGeminiKeys([process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEYS].filter(Boolean).join(','));
+}
+
+function keyTag(k) {
+    return crypto.createHash('sha256').update(String(k || '')).digest('hex').slice(0, 8);
+}
+
+function isDailyQuotaError(err) {
+    const msg = String(err && (err.message || err.status || '')).toLowerCase();
+    return /resource_exhausted|generaterequestsperday|per day|quota exceeded|limit:\s*20/.test(msg);
+}
+
+function isKeyModelReady(tag, model) {
+    return Date.now() >= (keyModelCooldownUntil.get(`${tag}:${model}`) || 0);
+}
 
 function pickStartModelIdx(modelCandidates) {
     const now = Date.now();
@@ -502,8 +538,8 @@ async function requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj) {
         headers: {
             'Authorization': `Bearer ${openrouterKey}`,
             'Content-Type': 'application/json',
-            'HTTP-Referer': process.env.SUBSENSE_BASE_URL || 'https://subsense.jedbaba.site',
-            'X-Title': 'SubSense+ v4.1'
+            'HTTP-Referer': process.env.SUBSENSE_BASE_URL || 'https://github.com/first60-bit/subsense-plus',
+            'X-Title': 'SubSense+ v4.6'
         },
         body: JSON.stringify({
             model,
@@ -530,84 +566,106 @@ async function requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj) {
     return { model: `openrouter/${model}`, modelIdx: 0, translations: parsed.translations };
 }
 
-async function requestBatchTranslation(ai, modelCandidates, startModelIdx, payloadObj, opts = {}) {
+async function requestBatchTranslation(keyPool, modelCandidates, startModelIdx, payloadObj, opts = {}) {
     const systemPrompt = opts.systemPrompt || buildSystemPrompt('fusha');
     const openrouterKey = opts.openrouterKey || null;
+    const pool = Array.isArray(keyPool) ? keyPool : (keyPool ? [{ key: '', tag: 'single', ai: keyPool }] : []);
 
-    if (!ai && openrouterKey) {
+    if (pool.length === 0 && openrouterKey) {
         return requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj);
     }
 
     let modelIdx = startModelIdx;
-    let attempt = 0;
+    let lastErr = null;
 
     while (modelIdx < modelCandidates.length) {
         const model = modelCandidates[modelIdx];
-        let timeoutId = null;
-        try {
-            const genConfig = {
-                systemInstruction: systemPrompt,
-                responseMimeType: 'application/json',
-                responseSchema: BATCH_RESPONSE_SCHEMA
-            };
-            if (!/lite/i.test(model)) {
-                genConfig.thinkingConfig = { thinkingBudget: 0 };
+        const startOffset = pool.length > 0 ? (rrKeyCursor++ % pool.length) : 0;
+        const rotated = pool.map((_, i) => pool[(startOffset + i) % pool.length]);
+        const readyKeys = rotated.filter((entry) => isKeyModelReady(entry.tag, model));
+        const keysToTry = readyKeys.length > 0 ? readyKeys : rotated;
+
+        let modelFailedAllKeys = true;
+        for (const entry of keysToTry) {
+            let attempt = 0;
+            while (attempt <= 1) {
+                let timeoutId = null;
+                try {
+                    const genConfig = {
+                        systemInstruction: systemPrompt,
+                        responseMimeType: 'application/json',
+                        responseSchema: BATCH_RESPONSE_SCHEMA
+                    };
+                    if (!/lite/i.test(model)) {
+                        genConfig.thinkingConfig = { thinkingBudget: 0 };
+                    }
+                    const response = await Promise.race([
+                        entry.ai.models.generateContent({
+                            model,
+                            contents: JSON.stringify(payloadObj),
+                            config: genConfig
+                        }),
+                        new Promise((_, reject) => {
+                            timeoutId = setTimeout(() => reject(new Error(`Gemini request timeout (${BATCH_TIMEOUT_MS}ms)`)), BATCH_TIMEOUT_MS);
+                        })
+                    ]);
+                    const rawText = (response && typeof response.text === 'string' && response.text.length > 0)
+                        ? response.text
+                        : extractOutputText(response);
+                    if (!rawText) throw new Error('Empty response from Gemini');
+                    const parsed = JSON.parse(rawText);
+                    if (!parsed || !Array.isArray(parsed.translations)) {
+                        throw new Error('Malformed translations JSON');
+                    }
+                    return { model, modelIdx, translations: parsed.translations };
+                } catch (err) {
+                    lastErr = err;
+                    if (isModelError(err)) {
+                        log('warn', `[aiTranslate] Model ${model} unavailable (${err.message}), trying fallback`);
+                        modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+                        modelFailedAllKeys = true;
+                        break;
+                    }
+                    if (isDailyQuotaError(err)) {
+                        keyModelCooldownUntil.set(`${entry.tag}:${model}`, Date.now() + DAILY_QUOTA_COOLDOWN_MS);
+                        log('warn', `[aiTranslate] Key ${entry.tag} hit daily quota on ${model}, rotating`);
+                        break;
+                    }
+                    if (isTransientError(err)) {
+                        if (keysToTry.length > 1) {
+                            log('warn', `[aiTranslate] Key ${entry.tag} transient error on ${model}, rotating key`);
+                            break;
+                        }
+                        if (attempt < 1) {
+                            attempt++;
+                            const isRateLimit = String(err.message || '').includes('429') || String(err.message || '').toLowerCase().includes('rate');
+                            await new Promise(r => setTimeout(r, isRateLimit ? 2500 : 1200));
+                            continue;
+                        }
+                    }
+                    break;
+                } finally {
+                    if (timeoutId) clearTimeout(timeoutId);
+                }
             }
-            const response = await Promise.race([
-                ai.models.generateContent({
-                    model,
-                    contents: JSON.stringify(payloadObj),
-                    config: genConfig
-                }),
-                new Promise((_, reject) => {
-                    timeoutId = setTimeout(() => reject(new Error(`Gemini request timeout (${BATCH_TIMEOUT_MS}ms)`)), BATCH_TIMEOUT_MS);
-                })
-            ]);
-            const rawText = (response && typeof response.text === 'string' && response.text.length > 0)
-                ? response.text
-                : extractOutputText(response);
-            if (!rawText) throw new Error('Empty response from Gemini');
-            const parsed = JSON.parse(rawText);
-            if (!parsed || !Array.isArray(parsed.translations)) {
-                throw new Error('Malformed translations JSON');
+            if (modelCooldownUntil.get(model) && Date.now() < modelCooldownUntil.get(model)) {
+                break;
             }
-            return { model, modelIdx, translations: parsed.translations };
-        } catch (err) {
-            if (isModelError(err) && modelIdx + 1 < modelCandidates.length) {
-                log('warn', `[aiTranslate] Model ${model} unavailable (${err.message}), trying fallback`);
+        }
+
+        if (modelFailedAllKeys) {
+            if (modelIdx + 1 < modelCandidates.length) {
+                log('warn', `[aiTranslate] All keys exhausted/overloaded on ${model}, failing over to ${modelCandidates[modelIdx + 1]}`);
                 modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
-                modelIdx++;
-                attempt = 0;
-                continue;
             }
-            if (isTransientError(err)) {
-                if (attempt < 2) {
-                    attempt++;
-                    const isRateLimit = String(err.message || '').includes('429') || String(err.message || '').toLowerCase().includes('rate');
-                    await new Promise(r => setTimeout(r, (isRateLimit ? 2500 : 1200) * attempt));
-                    continue;
-                }
-                if (modelIdx + 1 < modelCandidates.length) {
-                    log('warn', `[aiTranslate] Model ${model} overloaded (${err.message}), failing over to ${modelCandidates[modelIdx + 1]}`);
-                    modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
-                    modelIdx++;
-                    attempt = 0;
-                    continue;
-                }
-            }
-            if (openrouterKey) {
-                log('warn', `[aiTranslate] Gemini failed (${err.message}), failing over to OpenRouter`);
-                return requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj);
-            }
-            throw err;
-        } finally {
-            if (timeoutId) clearTimeout(timeoutId);
+            modelIdx++;
         }
     }
     if (openrouterKey) {
+        log('warn', `[aiTranslate] Gemini pool failed (${lastErr ? lastErr.message : 'exhausted'}), failing over to OpenRouter`);
         return requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj);
     }
-    throw new Error('No working AI translation model available');
+    throw lastErr || new Error('No working AI translation model available');
 }
 
 async function runPool(items, concurrency, fn) {
@@ -665,9 +723,9 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
     }
 
     const work = (async () => {
-        const key = apiKey || process.env.GEMINI_API_KEY;
+        const keys = getEffectiveGeminiKeys(apiKey);
         const orKey = openrouterKey || null;
-        if (!key && !orKey) {
+        if (keys.length === 0 && !orKey) {
             throw new Error('AI API key is not configured');
         }
         const systemPrompt = buildSystemPrompt(dl);
@@ -708,7 +766,7 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
             batches.push(nonEmptyCues.slice(i, i + batchSize));
         }
 
-        const ai = key ? new GoogleGenAI({ apiKey: key }) : null;
+        const keyPool = keys.map((k) => ({ key: k, tag: keyTag(k), ai: new GoogleGenAI({ apiKey: k }) }));
         const modelCandidates = getModelCandidates();
         const activeModelIdx = pickStartModelIdx(modelCandidates);
         let usedModel = modelCandidates[activeModelIdx];
@@ -745,7 +803,7 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
                 prevOverlap,
                 nextOverlap
             });
-            const res = await requestBatchTranslation(ai, modelCandidates, activeModelIdx, payload, reqOpts);
+            const res = await requestBatchTranslation(keyPool, modelCandidates, activeModelIdx, payload, reqOpts);
             usedModel = res.model;
             const c = collectVerifiedTranslations(todo, res.translations, translatedMap);
             savePartialProgress(cacheKey, translatedMap);
@@ -784,7 +842,7 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
                     if (mediaContext) payload.media_context = mediaContext;
                     if (priorCues.length > 0) payload.previous_context = priorCues;
                     payload.lines = batch.map(c => (c.speaker ? { id: c.id, speaker: c.speaker, text: c.text } : { id: c.id, text: c.text }));
-                    const res = await requestBatchTranslation(ai, modelCandidates, activeModelIdx, payload, reqOpts);
+                    const res = await requestBatchTranslation(keyPool, modelCandidates, activeModelIdx, payload, reqOpts);
                     collectVerifiedTranslations(batch, res.translations, translatedMap);
                 } catch (err) {
                     log('debug', `[aiTranslate] Retry pass ${pass + 1} batch failed: ${err.message}`);
@@ -849,5 +907,6 @@ module.exports = {
     rebuildSubtitleBlocks,
     translateSubtitleWithGemini,
     getCachedTranslation,
-    getTranslationProgress
+    getTranslationProgress,
+    parseGeminiKeys
 };

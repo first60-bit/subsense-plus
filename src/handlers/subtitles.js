@@ -8,7 +8,7 @@ const l2 = require('../cache/subtitle-store');
 const inflight = require('../cache/inflight');
 const { filterDeadSubtitles } = require('../cache/deadSubtitles');
 const metrics = require('../infra/metrics');
-const { prioritizeByLanguage, buildEntries, wrapSyncProxy } = require('../utils/format');
+const { prioritizeByLanguage, buildEntries, wrapSyncProxy, registerAutoFallbacks } = require('../utils/format');
 const { resolveReferenceForVideo, getSubtitleReleaseTier, recordRecentTitleRef } = require('../sync/referenceSync');
 const { getCustomSubtitles, isEmbeddedExtractionConfigured, triggerEmbeddedExtraction, getExtractionJob } = require('../sync/embeddedExtractor');
 const { sameLanguage, getLanguageName } = require('../languages');
@@ -405,13 +405,15 @@ function applySyncProxy(subtitles, opts = {}) {
         const isAi = !!sub._aiTranslate;
         const isBi = !!sub._bilingual;
         const isAutoBest = !!sub._isAutoBest;
+        const autoFallbacks = Array.isArray(sub._autoFallbacks) ? sub._autoFallbacks : null;
         const enUrl = sub._enUrl || '';
-        const cleanSub = (isAi || isBi || isAutoBest) ? { ...sub } : sub;
-        if (isAi || isBi || isAutoBest) {
+        const cleanSub = (isAi || isBi || isAutoBest || autoFallbacks) ? { ...sub } : sub;
+        if (isAi || isBi || isAutoBest || autoFallbacks) {
             delete cleanSub._aiTranslate;
             delete cleanSub._bilingual;
             delete cleanSub._enUrl;
             delete cleanSub._isAutoBest;
+            delete cleanSub._autoFallbacks;
         }
 
         const relTitle = cleanSub.fileName || cleanSub.releaseName || 'Auto';
@@ -440,6 +442,9 @@ function applySyncProxy(subtitles, opts = {}) {
         const isSelfRef = Boolean(hasRef && ref.refUrl && !isAi && !isBi && (cleanSub.url === ref.refUrl || extractOsUrl(cleanSub.url) === ref.refUrl));
         const passRef = !isExactHash && hasRef && !isSelfRef;
         const passTitleMeta = isAi || (!passRef && !isExactHash && !isSelfRef);
+        const autoFbId = (isAutoBest && !isAi && !isBi && autoFallbacks && autoFallbacks.length > 0)
+            ? registerAutoFallbacks(autoFallbacks)
+            : '';
         return {
             ...cleanSub,
             lang: finalLang,
@@ -461,7 +466,8 @@ function applySyncProxy(subtitles, opts = {}) {
                 aiDialect: isAi ? (opts.aiDialect || 'fusha') : '',
                 biStyle: isBi ? (opts.biStyle || 'gold') : '',
                 arabicDigits: opts.arabicDigits || 'western',
-                openrouterToken: isAi ? (opts.openrouterToken || '') : ''
+                openrouterToken: isAi ? (opts.openrouterToken || '') : '',
+                autoFbId
             })
         };
     });
@@ -681,7 +687,12 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
             const [aiTrack] = remainingExtra.splice(aiIdx, 1);
             promoted.push({ ...aiTrack, _isAutoBest: true });
         } else {
-            rankedArHuman[0] = { ...topHuman, _isAutoBest: true };
+            const autoFallbacks = rankedArHuman
+                .slice(1)
+                .filter((c) => c && c.url && c.url !== topHuman.url && !c.url.startsWith('http://127.0.0.1:11470') && !c.url.includes('/sync-proxy') && !/\.ass$|\?fmt=ass/i.test(c.url))
+                .slice(0, 3)
+                .map((c) => ({ url: c.url, subfile: c.fileName || c.releaseName || '' }));
+            rankedArHuman[0] = { ...topHuman, _isAutoBest: true, _autoFallbacks: autoFallbacks };
         }
     } else if (remainingExtra.length > 0) {
         const aiIdx = remainingExtra.findIndex(e => e._aiTranslate && !e._bilingual);
