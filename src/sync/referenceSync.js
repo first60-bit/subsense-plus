@@ -20,12 +20,12 @@ const CANDIDATE_SCALES = [
     24.0 / 25.0
 ];
 
-const SDH_STANDALONE_RE = /^(?:[♪♫\\s]+|(?:\\([A-Za-z0-9\\s,\\x27".!?:;\\-–—]{2,90}\\)|\\[[A-Za-z0-9\\s,\\x27".!?:;\\-–—]{2,90}\\])(?:\\s*(?:\\([A-Za-z0-9\\s,\\x27".!?:;\\-–—]{2,90}\\)|\\[[A-Za-z0-9\\s,\\x27".!?:;\\-–—]{2,90}\\]))*)$/;
+const SDH_STANDALONE_RE = /^(?:[♪♫\s]+|(?:\([A-Za-z0-9\s,\x27".!?:;\-–—]{2,90}\)|\[[A-Za-z0-9\s,\x27".!?:;\-–—]{2,90}\])(?:\s*(?:\([A-Za-z0-9\s,\x27".!?:;\-–—]{2,90}\)|\[[A-Za-z0-9\s,\x27".!?:;\-–—]{2,90}\]))*)$/;
 
-const NON_DIALOGUE_RE = /^(?:♪|♫|\\s*[\\[(](?:music|singing|applause|laughter|sighs?|groans?)[\\])]\\s*$|.*(?:subtitles?\\s*by|synced?\\s*by|translated\\s*by|opensubtitles|subscene|addic7ed|twitter\\.com|https?:\\/\\/|www\\.).*)$/i;
+const NON_DIALOGUE_RE = /^(?:♪|♫|\s*[\[(](?:music|singing|applause|laughter|sighs?|groans?)[\])]\s*$|.*(?:subtitles?\s*by|synced?\s*by|translated\s*by|opensubtitles|subscene|addic7ed|twitter\.com|https?:\/\/|www\.).*)$/i;
 
-const ASS_NON_DIALOGUE_STYLE_RE = /(?:^|[\\s._-])(?:sign|signs|song|songs|op|ed|opening|ending|karaoke|romaji|kanji|lyric|lyrics|title|titles|note|notes|caption|captions|credits|fx|typeset|banner|screen)(?:$|[\\s._\\-\\d])/i;
-const ASS_SIGN_TAG_RE = /\\{\\\\[^}]*(?:pos\\(|move\\(|org\\(|p[1-9])[^}]*\\}/i;
+const ASS_NON_DIALOGUE_STYLE_RE = /(?:^|[\s._-])(?:sign|signs|song|songs|op|ed|opening|ending|karaoke|romaji|kanji|lyric|lyrics|title|titles|note|notes|caption|captions|credits|fx|typeset|banner|screen)(?:$|[\s._\-\d])/i;
+const ASS_SIGN_TAG_RE = /\{\\[^}]*(?:pos\(|move\(|org\(|p[1-9])[^}]*\}/i;
 
 const refLRU = new Map(); // refKey -> { starts, sourceLang, sourceName }
 const REF_LRU_MAX = 300;
@@ -73,13 +73,13 @@ const OS_SEARCH_MAX = 400;
 function stripMarkup(text) {
     return String(text || '')
         .replace(/<[^>]+>/g, ' ')
-        .replace(/\\{\\\\[^}]*\\}/g, ' ')
-        .replace(/\\s+/g, ' ')
+        .replace(/\{\\[^}]*\}/g, ' ')
+        .replace(/\s+/g, ' ')
         .trim();
 }
 
 function parseAssTs(ts) {
-    const m = String(ts || '').trim().match(/^(\\d{1,2}):(\\d{2}):(\\d{2})[.,](\\d{1,3})$/);
+    const m = String(ts || '').trim().match(/^(\d{1,2}):(\d{2}):(\d{2})[.,](\d{1,3})$/);
     if (!m) return NaN;
     const frac = m[4].length === 2 ? Number(m[4]) * 10 : (m[4].length === 1 ? Number(m[4]) * 100 : Number(m[4]));
     return ((Number(m[1]) * 3600) + (Number(m[2]) * 60) + Number(m[3])) * 1000 + frac;
@@ -97,7 +97,7 @@ function finalizeSortedIntervals(intervals) {
 }
 
 function extractAssCueIntervals(content) {
-    const lines = content.replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n').split('\\n');
+    const lines = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
     const cleanDialogue = [];
     const allDialogue = [];
 
@@ -115,7 +115,7 @@ function extractAssCueIntervals(content) {
         const style = String(parts[3] || '').trim();
         const effect = String(parts[8] || '').trim();
         const rawText = parts.slice(9).join(',');
-        const cleanText = stripMarkup(rawText.replace(/\\\\N|\\\\n/g, ' '));
+        const cleanText = stripMarkup(rawText.replace(/\\N|\\n/g, ' '));
         if (!cleanText || cleanText.length < 2 || NON_DIALOGUE_RE.test(cleanText)) continue;
 
         allDialogue.push([startMs, endMs]);
@@ -138,17 +138,17 @@ function extractAssCueIntervals(content) {
 function extractCueIntervals(content, format = 'srt') {
     if (!content || typeof content !== 'string') return [];
     const fmt = String(format || 'srt').toLowerCase();
-    if (fmt === 'ass' || fmt === 'ssa' || (/^\\[Script Info\\]/im.test(content) && /^Dialogue:/im.test(content))) {
+    if (fmt === 'ass' || fmt === 'ssa' || (/^\[Script Info\]/im.test(content) && /^Dialogue:/im.test(content))) {
         return extractAssCueIntervals(content);
     }
 
-    const blocks = content.replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n').split(/\\n\\s*\\n/);
-    const tsRe = /(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3}|\\d{2}:\\d{2}[.]\\d{3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2}[,.]\\d{3}|\\d{2}:\\d{2}[.]\\d{3})/;
+    const blocks = content.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\s*\n/);
+    const tsRe = /(\d{1,2}:\d{2}:\d{2}[,.]\d{3}|\d{2}:\d{2}[.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3}|\d{2}:\d{2}[.]\d{3})/;
     const cleanIntervals = [];
     const allIntervals = [];
 
     for (const block of blocks) {
-        const lines = block.split('\\n');
+        const lines = block.split('\n');
         let tsIdx = -1;
         let match = null;
         for (let i = 0; i < lines.length; i++) {
@@ -272,13 +272,24 @@ function findGlobalAlignment(subStarts, refStarts) {
 
         if (bins.size === 0) continue;
 
-        const sortedBins = Array.from(bins.entries()).sort((a, b) => b[1] - a[1]);
+        const scoredBins = [];
+        for (const [b] of bins.entries()) {
+            let windowVotes = 0;
+            for (let d = -2; d <= 2; d++) {
+                windowVotes += (bins.get(b + d) || 0);
+            }
+            scoredBins.push([b, windowVotes]);
+        }
+        scoredBins.sort((a, b) => b[1] - a[1]);
         const peaks = [];
-        for (const [b] of sortedBins) {
+        for (const [b] of scoredBins) {
             if (peaks.every(p => Math.abs(p - b) > 4)) {
                 peaks.push(b);
-                if (peaks.length >= 2) break;
+                if (peaks.length >= 6) break;
             }
+        }
+        if (scale === 1.0 && peaks.every(p => Math.abs(p) > 4)) {
+            peaks.push(0);
         }
 
         for (const peakBin of peaks) {
@@ -364,14 +375,19 @@ function findGlobalAlignment(subStarts, refStarts) {
     if (!best) return null;
     if (Math.abs(best.offsetMs) > 600000) return null;
     const isSparseRef = refStarts.length <= 60 && subStarts.length >= refStarts.length * 2;
-    const sparseLargeShiftOk = Math.abs(best.offsetMs) <= 45000 || (best.inlierRatio >= 0.78 && best.medianErrMs <= 160);
+    const isSparseSub = subStarts.length <= 60 && refStarts.length >= subStarts.length * 2;
+    const sparseLargeShiftOk = Math.abs(best.offsetMs) <= 10000
+        ? (Math.abs(best.offsetMs) <= 45000 || (best.inlierRatio >= 0.78 && best.medianErrMs <= 160))
+        : (best.inlierRatio >= 0.80 && best.medianErrMs <= 95);
     const sparseScaleOk = Math.abs(best.scaleFactor - 1.0) <= 0.005
         ? (best.inlierRatio >= 0.62 && best.medianErrMs <= 220)
         : (best.inlierRatio >= 0.75 && best.medianErrMs <= 160);
     const acceptable = isSparseRef
         ? (best.matched >= 12 && sparseScaleOk && (best.matchedSpanRatio || 0) >= 0.40 && sparseLargeShiftOk)
-        : ((best.matched >= 12 && best.inlierRatio >= 0.25 && best.medianErrMs <= 350) ||
-           (best.matched >= 35 && best.inlierRatio >= 0.18 && best.medianErrMs <= 300));
+        : (isSparseSub
+            ? (best.matched >= 12 && best.inlierRatio >= 0.62 && best.medianErrMs <= 220 && sparseLargeShiftOk)
+            : ((best.matched >= 12 && best.inlierRatio >= 0.25 && best.medianErrMs <= 350) ||
+               (best.matched >= 35 && best.inlierRatio >= 0.18 && best.medianErrMs <= 300)));
     if (!acceptable) return null;
 
     return best;
@@ -1051,7 +1067,7 @@ async function fetchOsJson(searchPath) {
 
 function buildOsDirectUrl(rawUrl, format = 'srt') {
     if (!rawUrl) return null;
-    return rawUrl.replace(/\\.gz$/, '') + '.' + format;
+    return rawUrl.replace(/\.gz$/, '') + '.' + format;
 }
 
 function pickBestOsCandidate(entries) {
@@ -1072,7 +1088,7 @@ function pickBestOsCandidate(entries) {
 
 function parseLastTsSec(ts) {
     if (!ts || typeof ts !== 'string') return 0;
-    const m = ts.trim().match(/^(\\d{1,2}):(\\d{2}):(\\d{2})$/);
+    const m = ts.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
     if (!m) return 0;
     return parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
 }
@@ -1121,7 +1137,7 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType) {
     } else {
         // US/NTSC-majority shows: exclude PAL 25fps speedup outliers (e.g., GDR ~39:45 vs 41:30 WEB) when normal-speed subs exist
         const isShortOutlier = (x) => medianDur > 0 && x.lastSec >= 120 && (x.lastSec / medianDur) < 0.975;
-        const isPalTagged = (x) => /\\b(?:pdtv|dvb|pal|25fps)\\b/i.test(x.name);
+        const isPalTagged = (x) => /\b(?:pdtv|dvb|pal|25fps)\b/i.test(x.name);
         const normalMatches = srcMatches.filter(x => !x.isExplicit25 && !isShortOutlier(x) && !isPalTagged(x));
 
         if (normalMatches.length === 0 && medianDur > 0 && srcMatches.every(isShortOutlier)) {
@@ -1158,10 +1174,10 @@ function normMkvRefKey(videoFilename) {
     const stem = String(videoFilename)
         .trim()
         .toLowerCase()
-        .replace(/\\.(mkv|mp4|avi|mov|webm|ts)$/i, '')
-        .replace(/-(?:obfuscated|\\d{2,4})$/i, '')
+        .replace(/\.(mkv|mp4|avi|mov|webm|ts)$/i, '')
+        .replace(/-(?:obfuscated|\d{2,4})$/i, '')
         .replace(/[^a-z0-9]+/g, '.')
-        .replace(/^\\.+|\\.+$/g, '');
+        .replace(/^\.+|\.+$/g, '');
     return stem.length >= 6 ? `mkv:${stem}` : null;
 }
 
@@ -1178,7 +1194,7 @@ function lookupRefFpsFromEntries(job, cachedSourceName = '') {
     if (direct) return direct;
     const entries = Array.isArray(job.engEntries) ? job.engEntries : [];
     const nameStr = String(cachedSourceName || job.textRefUrl || '');
-    const idMatch = nameStr.match(/\\/file\\/(\\d+)/);
+    const idMatch = nameStr.match(/\/file\/(\d+)/);
     if (idMatch && entries.length > 0) {
         const hit = entries.find((e) => String(e.IDSubtitleFile || '') === idMatch[1]);
         if (hit) {

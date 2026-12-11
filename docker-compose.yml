@@ -61,6 +61,15 @@ services:
       # --- Stats (optional) ---
       # - STATS_ENABLED=minimal                # true | minimal | false
 
+      # --- AI Translation & TMDB Context (optional; configured via .env) ---
+      # - TMDB_API_KEY=                        # Plot + cast gender context for Arabic AI translation
+      # - GEMINI_TRANSLATE_MODEL=gemini-3.5-flash
+      # - OPENROUTER_MODEL=google/gemini-2.5-flash
+      # - TRANSLATION_BATCH_SIZE=85
+      # - TRANSLATION_CONTEXT_OVERLAP=6
+      # - TRANSLATION_CONCURRENCY=5
+      # - TRANSLATION_SEQUENTIAL_OVERLAP=false
+
     # --- WARP requirements ---
     cap_add:
        - NET_ADMIN

@@ -776,7 +776,8 @@ function triggerEmbeddedExtraction({ imdbId, season = 0, episode = 0, filename =
                 const tr = await translateSubtitleWithGemini({
                     content: cleanedEng, format: 'srt',
                     sourceUrl: `embedded:${key}:${hash8}`, targetLang: 'ara',
-                    apiKey: activeGeminiKey, contextTitle: matchedFile.name
+                    apiKey: activeGeminiKey, contextTitle: matchedFile.name,
+                    imdbId: normImdb, season: s, episode: e
                 });
                 const cleanTranslated = fixArabicSubtitle(cleanSubtitleAds(tr.content, 'srt'));
                 savedTracks.push(await saveCustomSubtitle({

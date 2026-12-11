@@ -119,6 +119,7 @@ router.get('/api/providers-status', async (_req, res) => {
                 subdl: Boolean((process.env.SUBDL_API_KEY || '').trim()),
                 wyzie: Boolean((process.env.WYZIE_API_KEY || '').trim()),
                 gemini: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+                tmdb: Boolean((process.env.TMDB_API_KEY || '').trim()),
                 webdav: isEmbeddedExtractionConfigured(),
                 ownerSessionsCount
             },
@@ -234,7 +235,10 @@ router.post('/api/custom-sub/upload', async (req, res) => {
                     content: normContent, format: 'srt',
                     sourceUrl: `custom:${spec.imdbId}:${spec.season}:${spec.episode}:${hash8}`,
                     targetLang: 'ara', apiKey: process.env.GEMINI_API_KEY,
-                    contextTitle: releaseName || `${spec.imdbId} S${spec.season}E${spec.episode}`
+                    contextTitle: releaseName || `${spec.imdbId} S${spec.season}E${spec.episode}`,
+                    imdbId: spec.imdbId,
+                    season: spec.season,
+                    episode: spec.episode
                 });
                 const fixedAr = fixArabicSubtitle(cleanSubtitleAds(tr.content, 'srt'));
                 saved.push(await saveCustomSubtitle({

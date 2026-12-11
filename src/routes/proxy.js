@@ -292,7 +292,7 @@ function sendCached(res, entry, cacheState) {
  */
 function safeHeader(value) {
     if (value == null) return '';
-    return String(value).replace(/[^\\x20-\\x7E]/gu, (ch) => encodeURIComponent(ch));
+    return String(value).replace(/[^\x20-\x7E]/gu, (ch) => encodeURIComponent(ch));
 }
 
 function resolveEntry(cacheKey, build) {
@@ -474,7 +474,7 @@ async function fetchTvsubs(subtitleId, episodeUrl, fmt = 'vtt') {
         throw err;
     }
     const html = await dpRes.text();
-    const m = html.match(/var s1\\s*=\\s*['"]([^'"]+)['"][\\s\\S]*?var s2\\s*=\\s*['"]([^'"]+)['"][\\s\\S]*?var s3\\s*=\\s*['"]([^'"]+)['"][\\s\\S]*?var s4\\s*=\\s*['"]([^'"]+)['"]/);
+    const m = html.match(/var s1\s*=\s*['"]([^'"]+)['"][\s\S]*?var s2\s*=\s*['"]([^'"]+)['"][\s\S]*?var s3\s*=\s*['"]([^'"]+)['"][\s\S]*?var s4\s*=\s*['"]([^'"]+)['"]/);
     if (!m) throw new Error('TVsubs download URL parse failed');
     const filename = m[1] + m[2] + m[3] + m[4];
 
@@ -680,7 +680,7 @@ router.get('/subdl/proxy/*', async (req, res) => {
     const qIdx = subdlPath.indexOf('?');
     if (qIdx >= 0) subdlPath = subdlPath.slice(0, qIdx);
 
-    subdlPath = decodeURIComponent(subdlPath).replace(/^\\/+/, '');
+    subdlPath = decodeURIComponent(subdlPath).replace(/^\/+/, '');
     const embedded = subdlPath.indexOf('?');
     const legacyKey = embedded >= 0 ? new URLSearchParams(subdlPath.slice(embedded + 1)).get('api_key') : null;
     if (embedded >= 0) subdlPath = subdlPath.slice(0, embedded);
@@ -830,7 +830,7 @@ async function fetchAnimetoshoXyz(url, fmt = 'vtt') {
     const text = decompressed.toString('utf8');
 
     const originalFormat = text.includes('[Script Info]') ? 'ass' :
-                          /^\\d+\\s*\\r?\\n\\d{2}:\\d{2}/.test(text) ? 'srt' :
+                          /^\d+\s*\r?\n\d{2}:\d{2}/.test(text) ? 'srt' :
                           text.includes('WEBVTT') ? 'vtt' : 'unknown';
 
     const target = (fmt === 'ass' && originalFormat === 'ass') ? 'ass' : fmt;
@@ -917,7 +917,7 @@ const {
 } = require('../sync');
 const { recordDeadSubtitleUrl } = require('../cache/deadSubtitles');
 const { resolveReferenceForVideo, getRecentTitleRef } = require('../sync/referenceSync');
-const { normalizeTranslationSourceKey, normalizeEpisodeTranslationKey, getCachedTranslation } = require('../sync/aiTranslator');
+const { normalizeTranslationSourceKey, normalizeEpisodeTranslationKey, getCachedTranslation, getTranslationProgress } = require('../sync/aiTranslator');
 const { providerManager } = require('../providers');
 
 const NEXT_EP_DEDUPE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -928,12 +928,12 @@ function bumpEpisodeFilename(filename, season, nextEp) {
     if (!filename || !nextEp) return '';
     const s = String(filename);
     const pad2 = (n) => String(n).padStart(2, '0');
-    let out = s.replace(/\\b(S0*\\d{1,2}E)(0*\\d{1,3})\\b/i, (_m, prefix, epStr) => {
+    let out = s.replace(/\b(S0*\d{1,2}E)(0*\d{1,3})\b/i, (_m, prefix, epStr) => {
         const width = Math.max(2, epStr.length);
         return prefix + String(nextEp).padStart(width, '0');
     });
     if (out !== s) return out;
-    out = s.replace(/\\b(\\d{1,2}x)(0*\\d{1,3})\\b/i, (_m, prefix, epStr) => {
+    out = s.replace(/\b(\d{1,2}x)(0*\d{1,3})\b/i, (_m, prefix, epStr) => {
         const width = Math.max(2, epStr.length);
         return prefix + String(nextEp).padStart(width, '0');
     });
@@ -989,7 +989,7 @@ function scheduleNextEpisodeGeminiPrefetch({ imdbId, season, episode, vidfile, g
                     encryptedApiKeys: {}
                 }, { dedupeKey: `ai-next-eng:${dedupeKey}` }).catch(() => null);
                 const list = (res && Array.isArray(res.subtitles)) ? res.subtitles : [];
-                const pick = list.find(sub => sub && sub.url && !/\\.ass$|\\?fmt=ass/i.test(sub.url));
+                const pick = list.find(sub => sub && sub.url && !/\.ass$|\?fmt=ass/i.test(sub.url));
                 if (pick && pick.url) targetUrl = pick.url;
             }
 
@@ -1017,7 +1017,10 @@ function scheduleNextEpisodeGeminiPrefetch({ imdbId, season, episode, vidfile, g
                 targetLang: 'ara',
                 apiKey: geminiKey,
                 contextTitle: nextFilename || `${imdbId} S${sNum}E${nextEp}`,
-                episodeKey: nextEpKey
+                episodeKey: nextEpKey,
+                imdbId,
+                season: sNum,
+                episode: nextEp
             });
             log('info', `[next-ep-ai] pre-translated ${dedupeKey} (${trRes.translatedCount || trRes.cueCount} cues, cached=${!!trRes.cached})`);
         } catch (err) {
@@ -1041,7 +1044,7 @@ const refFetchInflight = new Map();
 
 function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, translate, bi, enurl) {
     const digest = crypto.createHash('sha256')
-        .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\\0'))
+        .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
     return `sync:v12:${digest}`;
 }
@@ -1151,7 +1154,7 @@ router.get('/sync-proxy', async (req, res) => {
     }
 
     let originalUrl = String(rawUrl);
-    if (!/^https?:\\/\\//i.test(originalUrl)) {
+    if (!/^https?:\/\//i.test(originalUrl)) {
         try {
             originalUrl = decodeURIComponent(originalUrl);
         } catch (_e) {
@@ -1267,7 +1270,10 @@ router.get('/sync-proxy', async (req, res) => {
                 openrouterKey,
                 dialect: aiDialect,
                 contextTitle: vidfile || subfile || '',
-                episodeKey
+                episodeKey,
+                imdbId,
+                season: epSeason,
+                episode: epNum
             });
             try {
                 const raced = await Promise.race([
@@ -1287,8 +1293,19 @@ router.get('/sync-proxy', async (req, res) => {
                     }).catch((bgErr) => {
                         log('error', `[sync-proxy] background AI translate failed: ${bgErr.message}`);
                     });
+                    const trCacheKey = normalizeTranslationSourceKey(normalizedUrl, 'ara', aiDialect);
+                    const prog = getTranslationProgress(trCacheKey, episodeKey);
+                    let waitText = '⏳ جاري تجهيز ترجمة Gemini AI في الخلفية...\nتستغرق عادةً 25–45 ثانية — أعد اختيارها بعد 30 ثانية';
+                    if (prog && prog.total > 0) {
+                        if (prog.done > 0) {
+                            waitText = `⏳ جاري تجهيز ترجمة Gemini AI... (${prog.pct}% — ${prog.done}/${prog.total} سطر)\nأعد اختيارها بعد ${prog.etaSec} ثانية تقريباً وستعمل فوراً`;
+                        } else {
+                            const estSec = Math.min(75, Math.max(20, Math.round((prog.total / 55) * 3)));
+                            waitText = `⏳ جاري تجهيز ترجمة Gemini AI... (0% — 0/${prog.total} سطر)\nالوقت التقديري ~${estSec} ثانية — أعد اختيارها بعد 25 ثانية`;
+                        }
+                    }
                     const waitSrt = fixArabicSubtitle(
-                        '1\\n00:00:00,500 --> 03:59:59,000\\n⏳ جاري تجهيز ترجمة Gemini AI في الخلفية...\\nأعد اختيارها بعد 15 ثانية وستعمل فوراً\\n'
+                        `1\n00:00:00,500 --> 03:59:59,000\n${waitText}\n`
                     );
                     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
                     res.setHeader('X-SubSense-Sync', 'ai-pending');
@@ -1332,7 +1349,7 @@ router.get('/sync-proxy', async (req, res) => {
                 if (pendingTimer) clearTimeout(pendingTimer);
                 log('error', `[sync-proxy] AI translate failed: ${trErr.message}`);
                 const errSrt = fixArabicSubtitle(
-                    `1\\n00:00:01,000 --> 00:00:12,000\\n⚠️ تعذرت الترجمة الآلية عبر Gemini: ${trErr.message}\\n`
+                    `1\n00:00:01,000 --> 00:00:12,000\n⚠️ تعذرت الترجمة الآلية عبر Gemini: ${trErr.message}\n`
                 );
                 res.setHeader('Content-Type', 'text/plain; charset=utf-8');
                 res.setHeader('X-SubSense-Sync', 'ai-error');
@@ -1526,7 +1543,7 @@ router.get('/sync-proxy', async (req, res) => {
         if (/internal proxy 404/i.test(String(err.message || ''))) {
             recordDeadSubtitleUrl(normalizedUrl).catch(() => {});
             const noticeSrt = fixArabicSubtitle(
-                '1\\n00:00:00,500 --> 03:59:59,000\\n⚠️ هذه الحزمة لا تحتوي ملفاً منفصلاً لهذه الحلقة\\nاختر النتيجة التالية أو Gemini AI\\n'
+                '1\n00:00:00,500 --> 03:59:59,000\n⚠️ هذه الحزمة لا تحتوي ملفاً منفصلاً لهذه الحلقة\nاختر النتيجة التالية أو Gemini AI\n'
             );
             res.setHeader('Content-Type', 'text/plain; charset=utf-8');
             res.setHeader('X-SubSense-Sync', 'pack-missing-episode');

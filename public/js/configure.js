@@ -1305,7 +1305,7 @@ const I18N = {
         autoSyncLabel: 'Automatic Multi-Segment & FPS Synchronization',
         autoSyncSub: 'Aligns drifted or TV-cut subtitles against matching BluRay/WEB-DL references and embedded MKV tracks.',
         cleanSdhLabel: 'Clean SDH Hearing-Impaired Cues, Ads & Fix Arabic RTL',
-        cleanSdhSub: 'Removes [music]/(sighs), uploader ads, stray {\\an8} tags, and fixes Windows-1256 & Arabic punctuation.',
+        cleanSdhSub: 'Removes [music]/(sighs), uploader ads, stray {\an8} tags, and fixes Windows-1256 & Arabic punctuation.',
         torboxTitle: 'TorBox API Key (Direct MKV Embedded Sync)',
         torboxHelp: 'If you stream via TorBox, adding your key lets SubSense+ probe embedded MKV subtitle timings directly from your own TorBox stream for 100% exact sync. Encrypted in your URL — get yours at',
         step3Title: 'Gemini AI Translation & Bilingual Subtitles',
@@ -1326,7 +1326,7 @@ const I18N = {
         btnTest: 'Test',
         statusOptional: 'Optional',
         statusNotConf: 'Not configured',
-        providersCardTitle: 'Supported Subtitle Engines (v4.2)',
+        providersCardTitle: 'Supported Subtitle Engines (v4.4)',
         providersCardSub: 'Aggregates, cleans, repairs Arabic encoding, and frame-syncs subtitles across 13 sources:',
         statusCardTitle: 'Live Service & Providers Status',
         statusRefresh: 'Refresh',
@@ -1825,7 +1825,7 @@ async function validateOpenrouterApiKey(apiKey, silent = false) {
     }
 }
 
-// === Live Service & Providers Status (v4.2.0) ===
+// === Live Service & Providers Status (v4.4.0) ===
 async function loadServiceStatus() {
     const summaryEl = document.getElementById('serviceSummaryPills');
     const gridEl = document.getElementById('providerStatusGrid');

@@ -1,4 +1,4 @@
-# SubSense+ (v4.2.0)
+# SubSense+ (v4.4.0)
 
 <p align="center">
   <img src="https://i.imgur.com/FaDbQAp.png" width="140" alt="SubSense+ logo" />
@@ -20,7 +20,7 @@
 
 **SubSense+** هو إضافة ترجمة متقدمة لـ **Stremio** و **WuPlay** تجمع الترجمات من أكثر من 10 مصادر عالمية، وتضيف محركاً متكاملاً للمزامنة التلقائية، وإصلاح الترميز والاتجاه العربي، والترجمة الفورية بالذكاء الاصطناعي، والترجمة ثنائية اللغة.
 
-### أبرز التعديلات والإضافات (حتى الإصدار `v4.2.0`)
+### أبرز التعديلات والإضافات (حتى الإصدار `v4.4.0`)
 
 1. **المزامنة التلقائية لمعدل الإطارات (`src/sync/timingAdjuster.js`):**
    - كشف نوع الفيديو تلقائياً من اسم الملف (`BluRay`، `HDTV`، `WEB-DL`، إلخ) وتصحيح فرق التوقيت بين `23.976` و `24` و `25` إطاراً في الثانية.
@@ -42,6 +42,8 @@
    - إزالة السطور الإعلانية المزعجة وترتيب الترجمات تلقائياً حسب تطابق اسم الإصدار ومجموعة النشر والدقة.
 10. **بروكسي المزامنة والتسخين المسبق (`src/routes/proxy.js`, `src/sync/prewarm.js`):**
     - مسار `/api/sync-proxy` لتطبيق التنظيف والمزامنة والترجمة مع تخزين مشترك عبر **Redis** و **SQLite**، ومحرك تسخين مسبق اختياري في الخلفية.
+11. **دقة التذكير والتأنيث وسياق TMDB وضبط التشكيل (`v4.4.0` — `src/utils/tmdbContext.js`, `src/sync/aiTranslator.js`):**
+    - الترقية إلى نموذج `gemini-3.5-flash` الكامل عبر `generateContent` (`thinkingBudget: 0`)، مع فصل صارم بين جنس المتحدث وجنس المخاطَب عبر حقل `to` لمنع التأنيث المفرط، وحقن ملخص القصة وأجناس الشخصيات من **TMDB**، واستخراج تلميحات المتحدثين من `SDH`، ومنع التشكيل الكامل، وضبط الدفعات (`85` سطراً / `5` عمال) لتوافق الباقة المجانية.
 
 ### البدء السريع والتشغيل (Docker Compose)
 
@@ -60,7 +62,7 @@ docker compose up -d --build
 
 **SubSense+** is an enhanced **Stremio** and **WuPlay** subtitle aggregator that combines 10+ subtitle providers with automatic timing synchronization, Arabic RTL & encoding repair, Gemini/OpenRouter AI translation, and bilingual subtitle generation.
 
-### Key Enhancements & Modifications (up to `v4.2.0`)
+### Key Enhancements & Modifications (up to `v4.4.0`)
 
 1. **Automatic FPS Timing Correction (`src/sync/timingAdjuster.js`):**
    - Detects release source and frame rate (`23.976`, `24`, `25` fps) from video filenames (`BluRay`, `HDTV`, `WEB-DL`, etc.) and applies accurate timestamp scaling.
@@ -82,6 +84,8 @@ docker compose up -d --build
    - Strips promotional spam lines and ranks subtitles by release group, resolution, and source match.
 10. **Sync Proxy & Background Pre-warm (`src/routes/proxy.js`, `src/sync/prewarm.js`):**
     - `/api/sync-proxy` endpoint backed by **Redis** L1 cache and **SQLite** L2 storage, plus an optional background pre-warm worker.
+11. **Arabic Gender Accuracy, TMDB Context & Diacritics Guard (`v4.4.0` — `src/utils/tmdbContext.js`, `src/sync/aiTranslator.js`):**
+    - Upgraded to full `gemini-3.5-flash` via `generateContent` (`thinkingBudget: 0`), added strict speaker-vs-addressee separation with a pre-text `to` gender commitment field to prevent over-feminization, automatic **TMDB** plot & cast gender injection, read-only `SDH` speaker hints, heavy diacritics guard, and Free-Tier friendly batching (`85` cues / `5` workers).
 
 ### Quick Start (Docker Compose)
 

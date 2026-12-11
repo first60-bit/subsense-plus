@@ -4,11 +4,80 @@ const crypto = require('crypto');
 const { GoogleGenAI } = require('@google/genai');
 const { log } = require('../../src/utils');
 const { metaDb } = require('../infra/db');
+const { fetchTmdbTranslationContext, formatTmdbContextForPayload } = require('../utils/tmdbContext');
 
-const BATCH_SIZE = 60;
-const CONCURRENCY = 8;
+const DEFAULT_BATCH_SIZE = 85;
+const DEFAULT_CONTEXT_OVERLAP = 6;
+const DEFAULT_CONCURRENCY = 5;
+const BATCH_TIMEOUT_MS = 35000;
+const MODEL_COOLDOWN_MS = 60 * 1000;
 const MEM_CACHE_MAX = 80;
 const VOLATILE_QUERY_PARAMS = ['tok', 'tk', 'key', 'k', 'sig', 'exp'];
+
+const modelCooldownUntil = new Map(); // model -> timestamp ms
+const inFlightProgress = new Map(); // cacheKey -> { done, total, startedAt }
+
+function pickStartModelIdx(modelCandidates) {
+    const now = Date.now();
+    for (let i = 0; i < modelCandidates.length; i++) {
+        const until = modelCooldownUntil.get(modelCandidates[i]) || 0;
+        if (now >= until) return i;
+    }
+    return 0;
+}
+
+function updateProgress(keys, done, total, startedAt) {
+    const entry = { done, total, startedAt };
+    for (const k of keys) {
+        if (k) inFlightProgress.set(k, entry);
+    }
+}
+
+function clearProgress(keys) {
+    for (const k of keys) {
+        if (k) inFlightProgress.delete(k);
+    }
+}
+
+function getTranslationProgress(cacheKey, episodeKey = null) {
+    const hit = (cacheKey && inFlightProgress.get(cacheKey)) || (episodeKey && inFlightProgress.get(episodeKey));
+    if (!hit || !hit.total) return null;
+    const elapsedMs = Math.max(0, Date.now() - hit.startedAt);
+    const pct = Math.min(99, Math.max(0, Math.round((hit.done / hit.total) * 100)));
+    let etaSec = 30;
+    if (hit.done > 0 && elapsedMs > 1500) {
+        const remaining = Math.max(0, hit.total - hit.done);
+        etaSec = Math.min(90, Math.max(5, Math.round(((elapsedMs / hit.done) * remaining) / 1000)));
+    }
+    return { done: hit.done, total: hit.total, pct, elapsedMs, etaSec };
+}
+
+function parseClampedInt(raw, fallback, min, max) {
+    const n = parseInt(raw, 10);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+}
+
+function getBatchSize() {
+    return parseClampedInt(process.env.TRANSLATION_BATCH_SIZE, DEFAULT_BATCH_SIZE, 20, 120);
+}
+
+function getContextOverlap() {
+    return parseClampedInt(process.env.TRANSLATION_CONTEXT_OVERLAP, DEFAULT_CONTEXT_OVERLAP, 0, 12);
+}
+
+function getNextContextOverlap(prevOverlap) {
+    if (!prevOverlap || prevOverlap <= 0) return 0;
+    return Math.min(4, Math.max(2, Math.floor(prevOverlap / 2)));
+}
+
+function getConcurrency() {
+    return parseClampedInt(process.env.TRANSLATION_CONCURRENCY, DEFAULT_CONCURRENCY, 1, 16);
+}
+
+function isSequentialOverlapEnabled() {
+    return String(process.env.TRANSLATION_SEQUENTIAL_OVERLAP || '').trim().toLowerCase() === 'true';
+}
 
 const PARTIAL_TTL_MS = 30 * 60 * 1000;
 const PARTIAL_MAX = 40;
@@ -44,8 +113,8 @@ function getModelCandidates() {
     const custom = process.env.GEMINI_TRANSLATE_MODEL;
     const list = [
         custom,
+        'gemini-3.5-flash',
         'gemini-3.5-flash-lite',
-        'gemini-4-hydrogen',
         'gemini-3.1-flash-lite'
     ].filter(Boolean);
     return [...new Set(list)];
@@ -207,30 +276,49 @@ function rebuildSubtitleBlocks(parsed, translatedMap, format = 'srt') {
     return outBlocks.join('\n\n') + '\n';
 }
 
+const NON_SPEAKER_PREFIXES = new Set(['AM', 'PM', 'HTTP', 'HTTPS', 'NOTE', 'TV', 'ID', 'OK', 'PS']);
+
 /**
  * Strip SDH/HI (Hearing Impaired) sound effects, actor action descriptions, music cues,
- * and ALL-CAPS speaker prefixes before AI translation so only clean spoken dialogue remains.
+ * and ALL-CAPS speaker prefixes before AI translation, while preserving any explicit speaker
+ * label as read-only metadata for grammatical gender resolution.
  */
-function stripSdhCueText(rawText) {
-    if (!rawText) return '';
+function extractSdhCue(rawText) {
+    if (!rawText) return { text: '', speaker: null };
     let s = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     // Remove bracketed [...] and parenthetical (...) SDH descriptions (including multi-line ones)
     s = s.replace(/\[[^\]]*\]/g, '');
     s = s.replace(/\([^)]*\)/g, '');
+
+    const speakers = [];
     // Process line by line for music notes, speaker prefixes, and stray formatting
     const lines = s.split('\n').map((line) => {
         let l = line.trim();
         // Drop pure music/lyric lines containing music symbols
         if (/[♪♫♬♩]/.test(l)) return '';
-        // Strip ALL-CAPS speaker labels at start of line, e.g. "BETTY:" or "- MAN 1:"
-        l = l.replace(/^(-\s*)?(?:<i>)?\s*[A-Z][A-Z0-9 .\x27-]{1,22}:\s*/g, (_, dash) => (dash || ''));
+        // Extract & strip ALL-CAPS speaker labels at start of line, e.g. "BETTY:" or "- MAN 1:"
+        l = l.replace(/^(-\s*)?(?:<i>)?\s*([A-Z][A-Z0-9 .\x27-]{1,22}):\s*/g, (_, dash, spk) => {
+            const cleanSpk = String(spk || '').replace(/\s+/g, ' ').trim();
+            if (cleanSpk && !NON_SPEAKER_PREFIXES.has(cleanSpk.toUpperCase()) && !speakers.includes(cleanSpk)) {
+                speakers.push(cleanSpk);
+            }
+            return dash || '';
+        });
         // Clean empty italic/font tags left behind
         l = l.replace(/<\/?i>\s*<\/?i>/gi, '').replace(/^<i>\s*<\/i>$/i, '');
         // Clean stray leading/trailing hyphens or empty punctuation
         l = l.replace(/^[-–—\s]+$/, '').replace(/\s{2,}/g, ' ').trim();
         return l;
     }).filter(Boolean);
-    return lines.join('\n').trim();
+
+    return {
+        text: lines.join('\n').trim(),
+        speaker: speakers.length > 0 ? speakers.join(' / ') : null
+    };
+}
+
+function stripSdhCueText(rawText) {
+    return extractSdhCue(rawText).text;
 }
 
 const BATCH_RESPONSE_SCHEMA = {
@@ -243,9 +331,10 @@ const BATCH_RESPONSE_SCHEMA = {
                 properties: {
                     id: { type: 'integer' },
                     src: { type: 'string' },
+                    to: { type: 'string', enum: ['m', 'f', 'p', 'n'] },
                     text: { type: 'string' }
                 },
-                required: ['id', 'src', 'text']
+                required: ['id', 'src', 'to', 'text']
             }
         }
     },
@@ -269,38 +358,49 @@ function buildSystemPrompt(dialect = 'fusha') {
         '1. For EVERY input cue, first copy its exact `id` and the first 2-4 words of its English text into `src`, then put the Arabic translation of ONLY that cue in `text`.',
         '2. Many cues are fragments of one sentence split across 2-3 consecutive timestamps (e.g. live TV captions). Translate ONLY the words belonging to that exact cue `id` so timing stays 100% locked.',
         '3. NEVER merge two consecutive cues into one `id`. NEVER skip or shift any `id`. Output array MUST have the exact same length and exact same `id` values as input.',
-        '4. Translate SPOKEN DIALOGUE ONLY. Use adjacent cues for conversational context (Arabic masculine/feminine pronouns, tone, idioms) and preserve intentional line breaks (`\\n`) and HTML tags. Do NOT add or translate sound effects, actor actions, stage directions, music notes, or character name labels.',
-        '5. If `previous_context` or `next_context` arrays are provided, treat them as READ-ONLY surrounding dialogue to preserve speaker gender, pronouns, and sentence continuity. NEVER include context lines in `translations`; output ONLY the exact `id`s present in `lines`.',
-        '6. Return ONLY valid JSON matching the schema: {"translations": [{"id": number, "src": string, "text": string}]}.'
+        '4. Translate SPOKEN DIALOGUE ONLY. Preserve intentional line breaks (`\\n`) and HTML tags. Do NOT add or translate sound effects, actor actions, stage directions, music notes, or character name labels into `text`.',
+        '5. If `previous_context` (which may contain `{en, ar}` pairs or English lines) or `next_context` arrays are provided, treat them strictly as READ-ONLY surrounding dialogue to maintain speaker gender, pronouns, and scene continuity. NEVER re-translate or include context lines in `translations`; output ONLY the exact `id`s present in `lines`.',
+        'ARABIC GRAMMATICAL GENDER & CONTEXT RULES (CRITICAL):',
+        '6. SPEAKER VS. ADDRESSEE RULE (CRITICAL): First-person forms ("I/me/my": أنا متعب/متعبة، آسف/آسفة) MUST match the SPEAKER\'s gender. Second-person forms ("you/your", imperatives, verbs: أنتَ/أنتِ، تريد/تريدين، لكَ/لكِ) MUST match the ADDRESSEE\'s (LISTENER\'s) gender — NEVER copy the speaker\'s gender onto "you" (when a woman speaks to a man, "I" is feminine and "you" is MASCULINE).',
+        '7. BALANCED GENDER & NO OVER-FEMINIZATION: Fill the `to` field BEFORE writing `text` with the addressee\'s gender for that cue: "m" (male), "f" (female), "p" (plural/group), or "n" (no "you" / genuinely unknown). Use feminine "f" ONLY when dialogue, names, titles (Ms./Mrs./Ma\'am/Lady), family or romantic cues, or `media_context` clearly indicate a female addressee — NEVER guess feminine without evidence, and NEVER mix masculine and feminine for the same addressee in one cue.',
+        '8. Analyze the full batch (plus `previous_context` and `next_context`) to track who is speaking to whom and keep grammatical gender strictly consistent across consecutive lines and dialogue turns.',
+        '9. Use `media_context` (plot overview, episode overview, character gender list) and any cue `speaker` field (when provided) as READ-ONLY references to resolve speaker and addressee gender. NEVER output `speaker` names or metadata in `text`. If `cast_gender_note` flags an animation title, prioritize dialogue cues over voice actor gender.',
+        '10. When addressing a group ("you guys/everyone/all of you"), use Arabic plural ("p": أنتم/لكم). If a singular addressee\'s gender is genuinely impossible to determine from the whole scene, set `to`:"n" and prefer natural gender-neutral Arabic phrasing over a wrong guess.',
+        '11. DIACRITICS (TASHKEEL) RULE: Write clean, natural, unvocalized Arabic subtitle text. NEVER fully vocalize sentences with heavy harakat. Use minimal diacritics ONLY when strictly needed to clarify gender or standard tanween (e.g. أنتَ / أنتِ / لكَ / لكِ / حقاً / شكراً / حسناً).',
+        '12. Return ONLY valid JSON matching the schema: {"translations": [{"id": number, "src": string, "to": "m"|"f"|"p"|"n", "text": string}]}.'
     ].join('\n');
 }
 
-const SYSTEM_PROMPT = [
-    'You are an expert Arabic subtitle translator for movies and TV series.',
-    'Translate every cue in `lines` into natural, fluent, concise Modern Standard Arabic suitable for screen subtitles.',
-    'STRICT 1-TO-1 ALIGNMENT RULES (CRITICAL):',
-    '1. For EVERY input cue, first copy its exact `id` and the first 2-4 words of its English text into `src`, then put the Arabic translation of ONLY that cue in `text`.',
-    '2. Many cues are fragments of one sentence split across 2-3 consecutive timestamps (e.g. live TV captions). Translate ONLY the words belonging to that exact cue `id` so timing stays 100% locked.',
-    '3. NEVER merge two consecutive cues into one `id`. NEVER skip or shift any `id`. Output array MUST have the exact same length and exact same `id` values as input.',
-    '4. Translate SPOKEN DIALOGUE ONLY. Use adjacent cues for conversational context (Arabic masculine/feminine pronouns, tone, idioms) and preserve intentional line breaks (`\\n`) and HTML tags. Do NOT add or translate sound effects, actor actions, stage directions, music notes, or character name labels.',
-    '5. If `previous_context` or `next_context` arrays are provided, treat them as READ-ONLY surrounding dialogue to preserve speaker gender, pronouns, and sentence continuity. NEVER include context lines in `translations`; output ONLY the exact `id`s present in `lines`.',
-    '6. Return ONLY valid JSON matching the schema.'
-].join('\n');
+function formatContextCue(cue, translatedMap = null) {
+    const ar = translatedMap && translatedMap.has(cue.id) ? translatedMap.get(cue.id) : null;
+    if (ar) {
+        const entry = { en: cue.text, ar };
+        if (cue.speaker) entry.speaker = cue.speaker;
+        return entry;
+    }
+    return cue.speaker ? { speaker: cue.speaker, en: cue.text } : cue.text;
+}
 
-function buildBatchPayload(allCues, startIdx, batch, contextTitle) {
-    const prevContext = startIdx > 0
-        ? allCues.slice(Math.max(0, startIdx - 3), startIdx).map(c => c.text)
+function buildBatchPayload(allCues, startIdx, batch, contextTitle, opts = {}) {
+    const prevOverlap = Number.isFinite(opts.prevOverlap) ? opts.prevOverlap : DEFAULT_CONTEXT_OVERLAP;
+    const nextOverlap = Number.isFinite(opts.nextOverlap) ? opts.nextOverlap : getNextContextOverlap(prevOverlap);
+    const translatedMap = opts.translatedMap || null;
+    const mediaContext = opts.mediaContext || null;
+
+    const prevContext = (startIdx > 0 && prevOverlap > 0)
+        ? allCues.slice(Math.max(0, startIdx - prevOverlap), startIdx).map(c => formatContextCue(c, translatedMap))
         : [];
     const nextStart = startIdx + batch.length;
-    const nextContext = nextStart < allCues.length
-        ? allCues.slice(nextStart, nextStart + 2).map(c => c.text)
+    const nextContext = (nextStart < allCues.length && nextOverlap > 0)
+        ? allCues.slice(nextStart, nextStart + nextOverlap).map(c => formatContextCue(c, null))
         : [];
     const payload = {
         context: contextTitle || 'TV Series / Movie'
     };
+    if (mediaContext) payload.media_context = mediaContext;
     if (prevContext.length > 0) payload.previous_context = prevContext;
     if (nextContext.length > 0) payload.next_context = nextContext;
-    payload.lines = batch.map(c => ({ id: c.id, text: c.text }));
+    payload.lines = batch.map(c => (c.speaker ? { id: c.id, speaker: c.speaker, text: c.text } : { id: c.id, text: c.text }));
     return payload;
 }
 
@@ -328,6 +428,30 @@ function isAlignedAnchor(cueText, returnedSrc) {
     return hits >= Math.max(1, Math.ceil(checkLen * 0.5));
 }
 
+/**
+ * Guard against LLM full-vocalization slips (التشكيل الكامل):
+ * Leave normal/lightly-vocalized cues untouched; when a cue has excessive harakat
+ * (>22% of Arabic letters and >=4 marks), strip full vocalization while preserving
+ * standard tanween fath (اً / ةً) and word-final feminine kasra (تِ / كِ).
+ */
+function normalizeArabicTashkeel(text) {
+    if (!text || typeof text !== 'string') return text;
+    const diacMatches = text.match(/[\u064B-\u0652\u0670]/g);
+    if (!diacMatches || diacMatches.length < 4) return text;
+    const arLetters = (text.match(/[\u0621-\u064A]/g) || []).length;
+    if (arLetters === 0 || (diacMatches.length / arLetters) <= 0.22) return text;
+    return text.replace(/([\u0621-\u064A])([\u064B-\u0652\u0670]+)(?=(.?))/gu, (_m, letter, marks, next) => {
+        if ((letter === '\u0627' || letter === '\u0629' || letter === '\u0649') && marks.includes('\u064B')) {
+            return letter + '\u064B';
+        }
+        const nextIsArabic = next && /[\u0621-\u064A]/.test(next);
+        if (!nextIsArabic && (letter === '\u062A' || letter === '\u0643') && marks.includes('\u0650')) {
+            return letter + '\u0650';
+        }
+        return letter;
+    });
+}
+
 function collectVerifiedTranslations(batch, translations, translatedMap) {
     const byId = new Map(batch.map(c => [c.id, c]));
     let accepted = 0;
@@ -340,7 +464,7 @@ function collectVerifiedTranslations(batch, translations, translatedMap) {
             rejected++;
             continue;
         }
-        translatedMap.set(item.id, item.text);
+        translatedMap.set(item.id, normalizeArabicTashkeel(item.text));
         accepted++;
     }
     return { accepted, rejected };
@@ -407,7 +531,7 @@ async function requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj) {
 }
 
 async function requestBatchTranslation(ai, modelCandidates, startModelIdx, payloadObj, opts = {}) {
-    const systemPrompt = opts.systemPrompt || SYSTEM_PROMPT;
+    const systemPrompt = opts.systemPrompt || buildSystemPrompt('fusha');
     const openrouterKey = opts.openrouterKey || null;
 
     if (!ai && openrouterKey) {
@@ -419,19 +543,29 @@ async function requestBatchTranslation(ai, modelCandidates, startModelIdx, paylo
 
     while (modelIdx < modelCandidates.length) {
         const model = modelCandidates[modelIdx];
+        let timeoutId = null;
         try {
-            const interaction = await ai.interactions.create({
-                model,
-                store: false,
-                system_instruction: systemPrompt,
-                input: JSON.stringify(payloadObj),
-                response_format: {
-                    type: 'text',
-                    mime_type: 'application/json',
-                    schema: BATCH_RESPONSE_SCHEMA
-                }
-            });
-            const rawText = extractOutputText(interaction);
+            const genConfig = {
+                systemInstruction: systemPrompt,
+                responseMimeType: 'application/json',
+                responseSchema: BATCH_RESPONSE_SCHEMA
+            };
+            if (!/lite/i.test(model)) {
+                genConfig.thinkingConfig = { thinkingBudget: 0 };
+            }
+            const response = await Promise.race([
+                ai.models.generateContent({
+                    model,
+                    contents: JSON.stringify(payloadObj),
+                    config: genConfig
+                }),
+                new Promise((_, reject) => {
+                    timeoutId = setTimeout(() => reject(new Error(`Gemini request timeout (${BATCH_TIMEOUT_MS}ms)`)), BATCH_TIMEOUT_MS);
+                })
+            ]);
+            const rawText = (response && typeof response.text === 'string' && response.text.length > 0)
+                ? response.text
+                : extractOutputText(response);
             if (!rawText) throw new Error('Empty response from Gemini');
             const parsed = JSON.parse(rawText);
             if (!parsed || !Array.isArray(parsed.translations)) {
@@ -441,6 +575,7 @@ async function requestBatchTranslation(ai, modelCandidates, startModelIdx, paylo
         } catch (err) {
             if (isModelError(err) && modelIdx + 1 < modelCandidates.length) {
                 log('warn', `[aiTranslate] Model ${model} unavailable (${err.message}), trying fallback`);
+                modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
                 modelIdx++;
                 attempt = 0;
                 continue;
@@ -448,11 +583,13 @@ async function requestBatchTranslation(ai, modelCandidates, startModelIdx, paylo
             if (isTransientError(err)) {
                 if (attempt < 2) {
                     attempt++;
-                    await new Promise(r => setTimeout(r, 1200 * attempt));
+                    const isRateLimit = String(err.message || '').includes('429') || String(err.message || '').toLowerCase().includes('rate');
+                    await new Promise(r => setTimeout(r, (isRateLimit ? 2500 : 1200) * attempt));
                     continue;
                 }
                 if (modelIdx + 1 < modelCandidates.length) {
                     log('warn', `[aiTranslate] Model ${model} overloaded (${err.message}), failing over to ${modelCandidates[modelIdx + 1]}`);
+                    modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
                     modelIdx++;
                     attempt = 0;
                     continue;
@@ -463,6 +600,8 @@ async function requestBatchTranslation(ai, modelCandidates, startModelIdx, paylo
                 return requestOpenRouterBatch(openrouterKey, systemPrompt, payloadObj);
             }
             throw err;
+        } finally {
+            if (timeoutId) clearTimeout(timeoutId);
         }
     }
     if (openrouterKey) {
@@ -482,10 +621,18 @@ async function runPool(items, concurrency, fn) {
     await Promise.all(workers);
 }
 
+function resolveEffectiveImdbId(imdbId, episodeKey, contextTitle) {
+    for (const candidate of [imdbId, episodeKey, contextTitle]) {
+        const m = String(candidate || '').match(/\b(tt\d{5,})\b/i);
+        if (m) return m[1].toLowerCase();
+    }
+    return null;
+}
+
 /**
  * Translate a subtitle file into Arabic using Gemini with persistent DB caching and in-flight coalescing.
  */
-async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl = '', targetLang = 'ara', apiKey = null, openrouterKey = null, dialect = 'fusha', contextTitle = '', episodeKey = null }) {
+async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl = '', targetLang = 'ara', apiKey = null, openrouterKey = null, dialect = 'fusha', contextTitle = '', episodeKey = null, imdbId = null, season = 0, episode = 0 }) {
     const dl = normalizeDialect(dialect);
     const cacheKey = normalizeTranslationSourceKey(sourceUrl, targetLang, dl);
     const cached = await getCachedTranslation(cacheKey);
@@ -529,13 +676,14 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
         const parsed = parseSubtitleBlocks(content, format);
         const cleanedCues = [];
         for (const c of parsed.cues) {
-            const cleanText = stripSdhCueText(c.text);
-            if (!cleanText || !/[A-Za-z0-9\u0600-\u06FF]/.test(cleanText)) continue;
+            const extracted = extractSdhCue(c.text);
+            if (!extracted.text || !/[A-Za-z0-9\u0600-\u06FF]/.test(extracted.text)) continue;
             cleanedCues.push({
                 ...c,
                 id: cleanedCues.length + 1,
                 prefix: format === 'vtt' ? c.prefix : [String(cleanedCues.length + 1)],
-                text: cleanText
+                text: extracted.text,
+                speaker: extracted.speaker
             });
         }
         const cleanedParsed = { headerBlocks: parsed.headerBlocks, cues: cleanedCues };
@@ -544,17 +692,29 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
             throw new Error('No subtitle dialogue cues found to translate');
         }
 
+        const effectiveImdbId = resolveEffectiveImdbId(imdbId, episodeKey, contextTitle);
+        const tmdbRaw = effectiveImdbId
+            ? await fetchTmdbTranslationContext({ imdbId: effectiveImdbId, season, episode }).catch(() => null)
+            : null;
+        const mediaContext = formatTmdbContextForPayload(tmdbRaw);
+
+        const batchSize = getBatchSize();
+        const prevOverlap = getContextOverlap();
+        const nextOverlap = getNextContextOverlap(prevOverlap);
+        const effectiveConcurrency = isSequentialOverlapEnabled() ? 1 : getConcurrency();
+
         const batches = [];
-        for (let i = 0; i < nonEmptyCues.length; i += BATCH_SIZE) {
-            batches.push(nonEmptyCues.slice(i, i + BATCH_SIZE));
+        for (let i = 0; i < nonEmptyCues.length; i += batchSize) {
+            batches.push(nonEmptyCues.slice(i, i + batchSize));
         }
 
         const ai = key ? new GoogleGenAI({ apiKey: key }) : null;
         const modelCandidates = getModelCandidates();
-        let activeModelIdx = 0;
-        let usedModel = modelCandidates[0];
+        const activeModelIdx = pickStartModelIdx(modelCandidates);
+        let usedModel = modelCandidates[activeModelIdx];
         const translatedMap = new Map();
         const startedAt = Date.now();
+        const progressKeys = [cacheKey, episodeKey];
 
         // Resume any previously completed cues if an earlier attempt was interrupted mid-movie
         const savedEntries = loadPartialProgress(cacheKey) || (episodeKey ? loadPartialProgress(episodeKey) : null);
@@ -570,38 +730,37 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
             }
         }
 
+        updateProgress(progressKeys, translatedMap.size, nonEmptyCues.length, startedAt);
+
         const pendingBatches = batches
-            .map((batch, idx) => ({ batch, startIdx: idx * BATCH_SIZE, batchNum: idx + 1 }))
+            .map((batch, idx) => ({ batch, startIdx: idx * batchSize, batchNum: idx + 1 }))
             .filter(({ batch }) => batch.some(c => !translatedMap.has(c.id)));
 
-        if (pendingBatches.length > 0) {
-            const firstItem = pendingBatches[0];
-            const firstTodo = firstItem.batch.filter(c => !translatedMap.has(c.id));
-            const firstPayload = buildBatchPayload(nonEmptyCues, firstItem.startIdx, firstTodo, contextTitle);
-            const firstRes = await requestBatchTranslation(ai, modelCandidates, activeModelIdx, firstPayload, reqOpts);
-            activeModelIdx = firstRes.modelIdx;
-            usedModel = firstRes.model;
-            const c1 = collectVerifiedTranslations(firstTodo, firstRes.translations, translatedMap);
+        const runSingleBatch = async (item) => {
+            const todo = item.batch.filter(c => !translatedMap.has(c.id));
+            if (todo.length === 0) return;
+            const payload = buildBatchPayload(nonEmptyCues, item.startIdx, todo, contextTitle, {
+                mediaContext,
+                translatedMap,
+                prevOverlap,
+                nextOverlap
+            });
+            const res = await requestBatchTranslation(ai, modelCandidates, activeModelIdx, payload, reqOpts);
+            usedModel = res.model;
+            const c = collectVerifiedTranslations(todo, res.translations, translatedMap);
             savePartialProgress(cacheKey, translatedMap);
-            if (c1.rejected > 0) log('warn', `[aiTranslate] Batch ${firstItem.batchNum} rejected ${c1.rejected} misaligned cues (will retry)`);
+            updateProgress(progressKeys, translatedMap.size, nonEmptyCues.length, startedAt);
+            if (c.rejected > 0) log('warn', `[aiTranslate] Batch ${item.batchNum}/${batches.length} rejected ${c.rejected} misaligned cues (will retry)`);
+        };
 
-            if (pendingBatches.length > 1) {
-                const rest = pendingBatches.slice(1);
-                await runPool(rest, CONCURRENCY, async (item) => {
-                    try {
-                        const todo = item.batch.filter(c => !translatedMap.has(c.id));
-                        if (todo.length === 0) return;
-                        const payload = buildBatchPayload(nonEmptyCues, item.startIdx, todo, contextTitle);
-                        const res = await requestBatchTranslation(ai, modelCandidates, activeModelIdx, payload, reqOpts);
-                        usedModel = res.model;
-                        const c = collectVerifiedTranslations(todo, res.translations, translatedMap);
-                        savePartialProgress(cacheKey, translatedMap);
-                        if (c.rejected > 0) log('warn', `[aiTranslate] Batch ${item.batchNum}/${batches.length} rejected ${c.rejected} misaligned cues (will retry)`);
-                    } catch (err) {
-                        log('warn', `[aiTranslate] Batch ${item.batchNum}/${batches.length} failed: ${err.message}`);
-                    }
-                });
-            }
+        if (pendingBatches.length > 0) {
+            await runPool(pendingBatches, effectiveConcurrency, async (item) => {
+                try {
+                    await runSingleBatch(item);
+                } catch (err) {
+                    log('warn', `[aiTranslate] Batch ${item.batchNum}/${batches.length} failed: ${err.message}`);
+                }
+            });
         }
 
         // Up to 2 small-batch retry passes for any omitted or rejected (misaligned) cues
@@ -613,12 +772,18 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
             for (let i = 0; i < missedCues.length; i += retrySize) {
                 retryBatches.push(missedCues.slice(i, i + retrySize));
             }
-            await runPool(retryBatches, CONCURRENCY, async (batch) => {
+            await runPool(retryBatches, effectiveConcurrency, async (batch) => {
                 try {
+                    const anchorIdx = Math.max(0, batch[0].id - 1);
+                    const priorCues = anchorIdx > 0
+                        ? nonEmptyCues.slice(Math.max(0, anchorIdx - 3), anchorIdx).map(c => formatContextCue(c, translatedMap))
+                        : [];
                     const payload = {
-                        context: contextTitle || 'TV Series / Movie',
-                        lines: batch.map(c => ({ id: c.id, text: c.text }))
+                        context: contextTitle || 'TV Series / Movie'
                     };
+                    if (mediaContext) payload.media_context = mediaContext;
+                    if (priorCues.length > 0) payload.previous_context = priorCues;
+                    payload.lines = batch.map(c => (c.speaker ? { id: c.id, speaker: c.speaker, text: c.text } : { id: c.id, text: c.text }));
                     const res = await requestBatchTranslation(ai, modelCandidates, activeModelIdx, payload, reqOpts);
                     collectVerifiedTranslations(batch, res.translations, translatedMap);
                 } catch (err) {
@@ -670,6 +835,7 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
     try {
         return await work;
     } finally {
+        clearProgress([cacheKey, episodeKey]);
         inFlight.delete(cacheKey);
         if (episodeKey && episodeKey !== cacheKey) inFlight.delete(episodeKey);
     }
@@ -678,8 +844,10 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
 module.exports = {
     normalizeTranslationSourceKey,
     normalizeEpisodeTranslationKey,
+    normalizeArabicTashkeel,
     parseSubtitleBlocks,
     rebuildSubtitleBlocks,
     translateSubtitleWithGemini,
-    getCachedTranslation
+    getCachedTranslation,
+    getTranslationProgress
 };
