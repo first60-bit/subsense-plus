@@ -70,12 +70,56 @@ function adjustTiming(content, format, opts = {}) {
     if (fpsProfile && FPS_PROFILES[fpsProfile]) { scaleFactor = FPS_PROFILES[fpsProfile].scale; }
     if (offsetMs === 0 && scaleFactor === 1.0) return content;
     log('debug', '[sync] adjust: offset=' + offsetMs + 'ms scale=' + scaleFactor.toFixed(5) + ' fmt=' + format);
+    const tsLineRe = /(\d{1,2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3})(.*)/;
+
+    if (format === 'srt' || format === 'vtt') {
+        const blocks = String(content || '').split(/\r?\n\s*\r?\n/);
+        const kept = [];
+        let cueIdx = 1;
+        let sawCue = false;
+
+        for (const rawBlock of blocks) {
+            const block = rawBlock.trim();
+            if (!block) continue;
+            const lines = block.split(/\r?\n/);
+            const tsIdx = lines.findIndex((l) => tsLineRe.test(l));
+            if (tsIdx === -1) {
+                kept.push(block);
+                continue;
+            }
+            sawCue = true;
+            const m = lines[tsIdx].match(tsLineRe);
+            const dot = m[1].includes('.');
+            const p = dot ? parseVttTs : parseSrtTs;
+            const f = dot ? fmtVttTs : fmtSrtTs;
+            const rawStart = Math.round(p(m[1]) * scaleFactor) + offsetMs;
+            const rawEnd = Math.round(p(m[2]) * scaleFactor) + offsetMs;
+            if (rawEnd <= 0) continue; // shifted completely before 00:00:00 — drop invalid cue
+            const newStart = Math.max(0, rawStart);
+            const newEnd = Math.max(newStart + 100, rawEnd);
+            const newTsLine = `${f(newStart)} --> ${f(newEnd)}${m[3] || ''}`;
+            const bodyLines = lines.slice(tsIdx + 1);
+            if (format === 'srt') {
+                kept.push(`${cueIdx++}\n${newTsLine}\n${bodyLines.join('\n')}`);
+            } else {
+                const prefix = tsIdx > 0 && !/^\d+$/.test(lines[0].trim()) ? lines.slice(0, tsIdx) : [];
+                kept.push([...prefix, newTsLine, ...bodyLines].join('\n'));
+            }
+        }
+
+        if (sawCue) {
+            return kept.join('\n\n') + '\n';
+        }
+    }
+
     const re = /(\d{1,2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3})/g;
     return content.replace(re, function(_m, st, en) {
         const dot = st.includes('.');
         const p = dot ? parseVttTs : parseSrtTs;
         const f = dot ? fmtVttTs : fmtSrtTs;
-        return f(Math.round(p(st) * scaleFactor) + offsetMs) + ' --> ' + f(Math.round(p(en) * scaleFactor) + offsetMs);
+        const newStart = Math.max(0, Math.round(p(st) * scaleFactor) + offsetMs);
+        const newEnd = Math.max(newStart + 100, Math.round(p(en) * scaleFactor) + offsetMs);
+        return f(newStart) + ' --> ' + f(newEnd);
     });
 }
 

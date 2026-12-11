@@ -1187,16 +1187,32 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
 
     const hasWebSrc = (arr) => (arr || []).some(s => /^(?:web|web-?dl|web-?rip)$/i.test(String(s || '')));
     const hasBluraySrc = (arr) => (arr || []).some(s => /^(?:blu-?ray|bd-?rip|br-?rip|remux)$/i.test(String(s || '')));
+    const hasDvdSrc = (arr) => (arr || []).some(s => /^(?:dvd|dvd-?rip)$/i.test(String(s || '')));
     const isBlurayVid = hasBluraySrc(videoParsed?.sources) || /\b(?:remux|blu-?ray|bdrip)\b/i.test(videoFilename);
+
+    const durs25 = parsedAll.filter(x => x.isExplicit25 && x.lastSec >= 120).map(x => x.lastSec);
+    const med25Dur = durs25.length > 0 ? median(durs25) : 0;
+    const isEffectively25 = (x) => x.isExplicit25 || (med25Dur > 0 && x.lastSec >= 120 && Math.abs(x.lastSec - med25Dur) / med25Dur <= 0.015);
 
     let srcMatches = parsedAll.filter(x => x.tier >= 1);
     if (srcMatches.length === 0) {
-        // Cross-source fallback: BluRay/REMUX/BDRip <-> WEB-DL/WEBRip when same-source ref is missing
-        const crossMatches = parsedAll.filter(x => {
-            if (isBlurayVid) return hasWebSrc(x.subParsed?.sources);
-            if (hasWebSrc(videoParsed?.sources)) return hasBluraySrc(x.subParsed?.sources);
-            return false;
-        });
+        // Cross-source fallback: BluRay/REMUX/BDRip <-> WEB-DL/WEBRip (or PBS/DVD master if all WEB entries are 25fps)
+        let crossMatches = [];
+        if (isBlurayVid) {
+            const webMatches = parsedAll.filter(x => hasWebSrc(x.subParsed?.sources));
+            if (videoCut.fpsFamily !== 'pal' && med25Dur > 0 && !webMatches.some(x => !isEffectively25(x))) {
+                const masterMatches = parsedAll.filter(x =>
+                    (hasDvdSrc(x.subParsed?.sources) || /\bpbs\b/i.test(x.name)) &&
+                    !isEffectively25(x) &&
+                    x.lastSec >= med25Dur * 1.032
+                );
+                crossMatches = masterMatches.length > 0 ? masterMatches : webMatches;
+            } else {
+                crossMatches = webMatches;
+            }
+        } else if (hasWebSrc(videoParsed?.sources)) {
+            crossMatches = parsedAll.filter(x => hasBluraySrc(x.subParsed?.sources));
+        }
         if (crossMatches.length === 0) return null;
         srcMatches = crossMatches;
     }
@@ -1220,7 +1236,7 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
         // US/NTSC-majority shows: exclude PAL 25fps speedup outliers (e.g., GDR ~39:45 vs 41:30 WEB) when normal-speed subs exist
         const isShortOutlier = (x) => medianDur > 0 && x.lastSec >= 120 && (x.lastSec / medianDur) < 0.975;
         const isPalTagged = (x) => /\b(?:pdtv|dvb|pal|25fps)\b/i.test(x.name);
-        const normalMatches = srcMatches.filter(x => !x.isExplicit25 && !isShortOutlier(x) && !isPalTagged(x));
+        const normalMatches = srcMatches.filter(x => !isEffectively25(x) && !isShortOutlier(x) && !isPalTagged(x));
 
         if (normalMatches.length === 0 && medianDur > 0 && srcMatches.every(isShortOutlier)) {
             return null;
@@ -1244,7 +1260,8 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
         const dl = Math.min(20, Math.log10((parseInt(item.entry.SubDownloadsCnt, 10) || 0) + 1) * 4);
         const ungroupedBonus = !item.subParsed.group ? 40 : 0;
         const cutDelta = scoreCutCompatibility(videoFilename, item.name);
-        const rank = item.tier * 100 + ungroupedBonus + sim + dl + cutDelta;
+        const hiDelta = /\bnon[-_.\s]?hi\b/i.test(item.name) ? 15 : (/\bhi\b/i.test(item.name) ? -15 : 0);
+        const rank = item.tier * 100 + ungroupedBonus + sim + dl + cutDelta + hiDelta;
         if (rank > bestRank) {
             bestRank = rank;
             bestEntry = item.entry;
@@ -1330,11 +1347,11 @@ async function tryRescaleTextRefToVideoFps(refKey, probe, job, fileName, imdbId,
     const lastSec = (Array.isArray(lastEntry) ? lastEntry[0] : lastEntry) / 1000;
     const durSec = Number(probe && probe.durationSec) || 0;
 
-    // If MovieFPS wasn't present on OpenSubtitles, infer 25 <-> 23.976 from duration when unambiguous
-    if (!refFps && durSec > 600 && lastSec > 600) {
-        if (Math.abs(vFps - 23.976) < 0.15 && lastSec * (25.0 / 23.976) <= durSec - 5 && durSec - lastSec > 90 && durSec - lastSec < 220) {
+    // Infer 25 <-> 23.976 from duration when unambiguous (also overrides mislabeled MovieFPS=23.976 on 25fps PAL files)
+    if (durSec > 600 && lastSec > 600) {
+        if (Math.abs(vFps - 23.976) < 0.15 && lastSec * (25.0 / 23.976) <= durSec - 5 && durSec - lastSec > 90 && durSec - lastSec < 320 && (durSec - lastSec) / durSec >= 0.048) {
             refFps = 25.0;
-        } else if (Math.abs(vFps - 25.0) < 0.15 && lastSec > durSec + 10 && lastSec * (23.976 / 25.0) <= durSec - 5) {
+        } else if (!refFps && Math.abs(vFps - 25.0) < 0.15 && lastSec > durSec + 10 && lastSec * (23.976 / 25.0) <= durSec - 5) {
             refFps = 23.976;
         }
     }
