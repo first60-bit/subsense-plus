@@ -472,7 +472,7 @@ function fineRefineOffset(subStartsWin, refStarts, scale, approxOffsetMs) {
             deltas.push(refStarts[idx] - tSub * scale);
         }
     }
-    if (deltas.length < 10) return approxOffsetMs;
+    if (deltas.length < 6) return approxOffsetMs;
     const fine = Math.round(median(deltas));
     return Math.abs(fine - approxOffsetMs) <= 1000 ? fine : approxOffsetMs;
 }
@@ -548,7 +548,7 @@ function cueExactBreakSplitMs(subIntervals, refStarts, scale, fromMs, toMs, offA
  * prune single-window straddling transitions, and snap each commercial break
  * to the exact cue boundary using 2 iterations of cue-level prefix-sum splitting.
  */
-function buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, scale) {
+function buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, scale, subGrid = null, refGrid = null, binMs = 500) {
     // 1. Prune isolated single-window anchors straddling a commercial break
     const pruned = [];
     for (let i = 0; i < anchors.length; i++) {
@@ -561,11 +561,11 @@ function buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, s
     }
     const base = pruned.length >= 2 ? pruned : anchors;
 
-    // 2. Cluster consecutive anchors within +-1500ms into flat Act plateaus
+    // 2. Cluster consecutive anchors within +-1100ms into flat Act plateaus
     const rawActs = [];
     for (const a of base) {
         const cur = rawActs[rawActs.length - 1];
-        if (cur && Math.abs(a.offsetMs - cur.medOff) <= 1500) {
+        if (cur && Math.abs(a.offsetMs - cur.medOff) <= 1100) {
             cur.items.push(a);
             cur.medOff = median(cur.items.map(x => x.offsetMs));
         } else {
@@ -603,11 +603,11 @@ function buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, s
     });
     const usedActs = filteredActs.length >= 1 ? filteredActs : rawActs;
 
-    // Merge adjacent acts that ended up within 1200ms after outlier drop
+    // Merge adjacent acts that ended up within 950ms after outlier drop
     const mergedActs = [];
     for (const act of usedActs) {
         const cur = mergedActs[mergedActs.length - 1];
-        if (cur && Math.abs(act.medOff - cur.medOff) <= 1200) {
+        if (cur && Math.abs(act.medOff - cur.medOff) <= 950) {
             cur.items.push(...act.items);
             cur.medOff = median(cur.items.map(x => x.offsetMs));
         } else {
@@ -640,7 +640,13 @@ function buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, s
             const nextBound = i === acts.length - 2 ? (acts[i + 1].toMs + 60000) : acts[i + 1].toMs;
             const winLo = Math.max(prevBound, acts[i].toMs - 45000);
             const winHi = Math.max(winLo + 1000, Math.min(nextBound, acts[i + 1].fromMs + 45000));
-            const sp = cueExactBreakSplitMs(subIntervalsAll, refStarts, scale, winLo, winHi, acts[i].offsetMs, acts[i + 1].offsetMs);
+            let sp;
+            if (subGrid && refGrid) {
+                const spGrid = optimalBreakSplitMs(subGrid, refGrid, scale, binMs, winLo, winHi, acts[i].offsetMs, acts[i + 1].offsetMs);
+                sp = cueExactBreakSplitMs(subIntervalsAll, refStarts, scale, Math.max(winLo, spGrid - 8000), Math.min(winHi, spGrid + 8000), acts[i].offsetMs, acts[i + 1].offsetMs);
+            } else {
+                sp = cueExactBreakSplitMs(subIntervalsAll, refStarts, scale, winLo, winHi, acts[i].offsetMs, acts[i + 1].offsetMs);
+            }
             splits.push(sp);
         }
         for (let i = 0; i < acts.length; i++) {
@@ -716,10 +722,11 @@ function findPiecewiseAlignment(subInput, refInput) {
     const BIN_MS = 500;
     const refGrid = buildSpeechVec(refIntervals, 1.0, BIN_MS);
     const scalesToTry = [1.0, 23.976 / 25.0, 25.0 / 23.976, 24.0 / 25.0, 25.0 / 24.0];
-    let best = null;
+    let scale1Best = null;
+    let nonScale1Best = null;
 
-    const WIN = 45;
-    const STEP = 14;
+    const WIN = 42;
+    const STEP = 10;
     const minShiftB = Math.round(-120000 / BIN_MS);
     const maxShiftB = Math.round(180000 / BIN_MS);
 
@@ -729,7 +736,7 @@ function findPiecewiseAlignment(subInput, refInput) {
 
         for (let start = 0; start < subIntervals.length; start += STEP) {
             const sl = subIntervals.slice(start, Math.min(subIntervals.length, start + WIN));
-            if (sl.length < 24 && windows.length > 0) break;
+            if (sl.length < 20 && windows.length > 0) break;
 
             const wStartB = Math.max(0, Math.floor((sl[0][0] * scale) / BIN_MS) - 8);
             const wEndB = Math.min(subGrid.length - 1, Math.ceil((sl[sl.length - 1][1] * scale) / BIN_MS) + 8);
@@ -895,7 +902,7 @@ function findPiecewiseAlignment(subInput, refInput) {
         const avgCorr = anchors.reduce((s, a) => s + a.corr, 0) / anchors.length;
         if (avgCorr < 0.30) continue;
 
-        const actModel = buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, scale);
+        const actModel = buildActStepMapper(anchors, subIntervalsAll, subStartsAll, refStarts, scale, subGrid, refGrid, BIN_MS);
         const mapFn = actModel.mapFn;
         const errors = [];
         for (const tSub of subStartsAll) {
@@ -908,28 +915,36 @@ function findPiecewiseAlignment(subInput, refInput) {
         const matched = errors.length;
         const medErr = errors.length > 0 ? median(errors) : 999;
         const dpScore = dp[windows.length - 1][bestLast].best;
-        const excessActsPenalty = Math.max(0, actModel.actsCount - 5) * 45;
-        const scaleBonus = (scale === 1.0) ? (actModel.actsCount <= 6 ? 40 : 0) : 0;
+        const excessActsPenalty = Math.max(0, actModel.actsCount - 9) * 35;
+        const scaleBonus = (scale === 1.0) ? 40 : 0;
         const totalScore = dpScore + matched * 1.2 - medErr * 0.15 - excessActsPenalty + scaleBonus;
 
-        if (!best || totalScore > best.score) {
-            best = {
-                mode: 'piecewise',
-                score: totalScore,
-                avgCorr,
-                scaleFactor: scale,
-                offsetMs: actModel.firstOffsetMs,
-                anchorsCount: actModel.actsCount,
-                mapFn,
-                matched,
-                total: subStartsAll.length,
-                inlierRatio: matched / Math.min(subStartsAll.length, refStarts.length),
-                medianErrMs: Math.round(medErr)
-            };
+        const cand = {
+            mode: 'piecewise',
+            score: totalScore,
+            avgCorr,
+            scaleFactor: scale,
+            offsetMs: actModel.firstOffsetMs,
+            anchorsCount: actModel.actsCount,
+            mapFn,
+            matched,
+            total: subStartsAll.length,
+            inlierRatio: matched / Math.min(subStartsAll.length, refStarts.length),
+            medianErrMs: Math.round(medErr)
+        };
+        if (scale === 1.0) {
+            if (!scale1Best || totalScore > scale1Best.score) scale1Best = cand;
+        } else if (!nonScale1Best || totalScore > nonScale1Best.score) {
+            nonScale1Best = cand;
         }
     }
 
-    return best;
+    if (!scale1Best) return nonScale1Best;
+    if (!nonScale1Best) return scale1Best;
+    const nonScaleWins =
+        (nonScale1Best.matched >= Math.ceil(scale1Best.matched * 1.15) && nonScale1Best.matched >= scale1Best.matched + 25) ||
+        (nonScale1Best.avgCorr >= scale1Best.avgCorr + 0.08 && nonScale1Best.matched >= Math.ceil(scale1Best.matched * 1.05));
+    return nonScaleWins ? nonScale1Best : scale1Best;
 }
 
 function countUnshiftedMatches(subStarts, refStarts) {

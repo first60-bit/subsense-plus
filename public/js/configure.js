@@ -1830,7 +1830,7 @@ async function validateOpenrouterApiKey(apiKey, silent = false) {
     }
 }
 
-// === Live Service & Providers Status (v4.5.1) ===
+// === Live Service & Providers Status (v4.5.2) ===
 async function loadServiceStatus() {
     const summaryEl = document.getElementById('serviceSummaryPills');
     const gridEl = document.getElementById('providerStatusGrid');
