@@ -1200,11 +1200,15 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
         let crossMatches = [];
         if (isBlurayVid) {
             const webMatches = parsedAll.filter(x => hasWebSrc(x.subParsed?.sources));
-            if (videoCut.fpsFamily !== 'pal' && med25Dur > 0 && !webMatches.some(x => !isEffectively25(x))) {
+            if (videoCut.fpsFamily !== 'pal' && med25Dur > 0) {
+                // A Blu-ray/REMUX is the full master: prefer the longest non-25fps (PBS/DVD/WEB) reference
+                // when WEB candidates are 25fps PAL cuts or noticeably shorter (trimmed) than the master.
+                const longestNonPalWeb = Math.max(0, ...webMatches.filter(x => !isEffectively25(x)).map(x => x.lastSec));
                 const masterMatches = parsedAll.filter(x =>
                     (hasDvdSrc(x.subParsed?.sources) || /\bpbs\b/i.test(x.name)) &&
                     !isEffectively25(x) &&
-                    x.lastSec >= med25Dur * 1.032
+                    x.lastSec >= med25Dur * 1.032 &&
+                    x.lastSec >= longestNonPalWeb * 1.015
                 );
                 crossMatches = masterMatches.length > 0 ? masterMatches : webMatches;
             } else {
@@ -1232,6 +1236,10 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
             return true;
         });
         pool = nonSlowOutlier.length > 0 ? nonSlowOutlier : srcMatches;
+        if (videoCut.fpsFamily !== 'ntsc') {
+            const pal25 = pool.filter(isEffectively25);
+            if (pal25.length > 0) pool = pal25;
+        }
     } else {
         // US/NTSC-majority shows: exclude PAL 25fps speedup outliers (e.g., GDR ~39:45 vs 41:30 WEB) when normal-speed subs exist
         const isShortOutlier = (x) => medianDur > 0 && x.lastSec >= 120 && (x.lastSec / medianDur) < 0.975;
