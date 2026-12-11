@@ -1,4 +1,4 @@
-# SubSense+ (v4.6.0)
+# SubSense+
 
 <p align="center">
   <img src="https://i.imgur.com/FaDbQAp.png" width="140" alt="SubSense+ logo" />
