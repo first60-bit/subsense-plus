@@ -46,8 +46,17 @@ async function bootstrap() {
     app.use('/api/custom-sub', express.json({ limit: '2mb' }));
     app.use(express.json({ limit: '64kb' }));
 
-    app.use(express.static(PUBLIC_DIR, { fallthrough: true, maxAge: '1h' }));
+    app.use(express.static(PUBLIC_DIR, {
+        fallthrough: true,
+        maxAge: '1h',
+        setHeaders(res, filePath) {
+            if (filePath.endsWith('.html')) {
+                res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+            }
+        }
+    }));
     app.get(['/configure', '/:config/configure'], (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache, must-revalidate');
         res.sendFile(path.join(PUBLIC_DIR, 'index.html'));
     });
 

@@ -451,6 +451,10 @@ async function fetchVersion() {
         const response = await fetch('/api/config');
         const data = await response.json();
         versionBadge.textContent = `v${data.version}`;
+        const footerBadge = document.getElementById('footerVersionBadge');
+        if (footerBadge && data.version) {
+            footerBadge.textContent = `SubSense+ v${data.version} · Neobrutalism Edition`;
+        }
         
         if (!data.statsEnabled) {
             document.querySelectorAll('a[href="/stats"], a[href="/stats/content"]').forEach(el => {
@@ -1404,7 +1408,7 @@ const I18N = {
         btnTest: 'فحص',
         statusOptional: 'اختياري',
         statusNotConf: 'غير مضاف',
-        providersCardTitle: 'محركات ومصادر الترجمة المدعومة (الإصدار ٤.٢)',
+        providersCardTitle: 'محركات ومصادر الترجمة المدعومة (الإصدار ٤.٥)',
         providersCardSub: 'يجمع وينظف ويصلح الترميز العربي ويزامن الترجمات تلقائياً من ١٣ مصدراً:',
         statusCardTitle: 'حالة الخادم ومزوّدي الترجمة المباشرة',
         statusRefresh: 'تحديث',
@@ -1451,6 +1455,7 @@ function applyUiLanguage(lang) {
     const toggleBtn = document.getElementById('uiLangToggle');
     if (toggleBtn) toggleBtn.textContent = uiLang === 'ar' ? 'EN' : 'عربي';
     setAiTranslateMode(aiTranslateMode);
+    if (typeof loadServiceStatus === 'function') loadServiceStatus();
     try { localStorage.setItem(UI_LANG_STORAGE_KEY, uiLang); } catch (_) {}
 }
 
@@ -1825,13 +1830,13 @@ async function validateOpenrouterApiKey(apiKey, silent = false) {
     }
 }
 
-// === Live Service & Providers Status (v4.5.0) ===
+// === Live Service & Providers Status (v4.5.1) ===
 async function loadServiceStatus() {
     const summaryEl = document.getElementById('serviceSummaryPills');
     const gridEl = document.getElementById('providerStatusGrid');
     if (!summaryEl || !gridEl) return;
 
-    const dict = (typeof I18N !== 'undefined' && I18N[currentUiLang]) ? I18N[currentUiLang] : {};
+    const dict = (typeof I18N !== 'undefined' && I18N[uiLang]) ? I18N[uiLang] : {};
     try {
         const [hRes, pRes] = await Promise.all([
             fetch('/health', { cache: 'no-store' }),
@@ -1853,7 +1858,7 @@ async function loadServiceStatus() {
         gridEl.innerHTML = names.map((name) => {
             const st = provStats[name] || {};
             const reqs = st.requests || 0;
-            const errs = st.errors || 0;
+            const errs = st.failedRequests || st.errors || 0;
             const ok = reqs === 0 || errs < reqs;
             return `<span class="tag ${ok ? 'tag--white' : 'tag--red'} ltr-token" style="font-size:12px;">${ok ? '✓' : '!'} ${name}${reqs > 0 ? ` (${reqs})` : ''}</span>`;
         }).join('');
