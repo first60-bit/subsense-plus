@@ -16,7 +16,13 @@ const SPAM_AD_PATTERNS = [
     /\bsynced and corrected by\b.*\b(?:opensubtitles|addic7ed|subscene)\b/i,
     /[أا]دعمنا\s+و[أا]صبح\s+عضو(?:اً)?\s+مميز/i,
     /ل(?:ل)?إزالة\s+جميع\s+الإعلانات/i,
-    /%?url%.*الإعلانات/i
+    /%?url%.*الإعلانات/i,
+    /\btryray\.app\b/i,
+    /\b(?:subdl|subsource|subf2m|yts-subs)\.(?:com|net|org|co)\b/i,
+    /\bpress\s+play\.\s*subtitles?\s+appear/i,
+    /اضغط\s+تشغيل\.\s*تظهر\s+الترجمات/i,
+    /أكثر\s+من\s+200\s+لغة.*تطبيق\s+واحد/i,
+    /تقييم\s+الترجمة\s+في/i
 ];
 
 function isSpamCue(text) {

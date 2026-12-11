@@ -1,4 +1,4 @@
-# SubSense+ (v4.5.2)
+# SubSense+ (v4.5.3)
 
 <p align="center">
   <img src="https://i.imgur.com/FaDbQAp.png" width="140" alt="SubSense+ logo" />
@@ -20,7 +20,7 @@
 
 **SubSense+** هو إضافة ترجمة متقدمة لـ **Stremio** و **WuPlay** تجمع الترجمات من أكثر من 10 مصادر عالمية، وتضيف محركاً متكاملاً للمزامنة التلقائية، وإصلاح الترميز والاتجاه العربي، والترجمة الفورية بالذكاء الاصطناعي، والترجمة ثنائية اللغة.
 
-### أبرز التعديلات والإضافات (حتى الإصدار `v4.5.2`)
+### أبرز التعديلات والإضافات (حتى الإصدار `v4.5.3`)
 
 1. **المزامنة التلقائية لمعدل الإطارات (`src/sync/timingAdjuster.js`):**
    - كشف نوع الفيديو تلقائياً من اسم الملف (`BluRay`، `HDTV`، `WEB-DL`، إلخ) وتصحيح فرق التوقيت بين `23.976` و `24` و `25` إطاراً في الثانية.
@@ -64,7 +64,7 @@ docker compose up -d --build
 
 **SubSense+** is an enhanced **Stremio** and **WuPlay** subtitle aggregator that combines 10+ subtitle providers with automatic timing synchronization, Arabic RTL & encoding repair, Gemini/OpenRouter AI translation, and bilingual subtitle generation.
 
-### Key Enhancements & Modifications (up to `v4.5.2`)
+### Key Enhancements & Modifications (up to `v4.5.3`)
 
 1. **Automatic FPS Timing Correction (`src/sync/timingAdjuster.js`):**
    - Detects release source and frame rate (`23.976`, `24`, `25` fps) from video filenames (`BluRay`, `HDTV`, `WEB-DL`, etc.) and applies accurate timestamp scaling.

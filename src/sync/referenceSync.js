@@ -1185,12 +1185,27 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
         parsedAll.push({ entry, name, subParsed, tier, lastSec, isExplicit25, isExplicitNtsc, cut });
     }
 
-    const srcMatches = parsedAll.filter(x => x.tier >= 1);
-    if (srcMatches.length === 0) return null;
+    const hasWebSrc = (arr) => (arr || []).some(s => /^(?:web|web-?dl|web-?rip)$/i.test(String(s || '')));
+    const hasBluraySrc = (arr) => (arr || []).some(s => /^(?:blu-?ray|bd-?rip|br-?rip|remux)$/i.test(String(s || '')));
+    const isBlurayVid = hasBluraySrc(videoParsed?.sources) || /\b(?:remux|blu-?ray|bdrip)\b/i.test(videoFilename);
+
+    let srcMatches = parsedAll.filter(x => x.tier >= 1);
+    if (srcMatches.length === 0) {
+        // Cross-source fallback: BluRay/REMUX/BDRip <-> WEB-DL/WEBRip when same-source ref is missing
+        const crossMatches = parsedAll.filter(x => {
+            if (isBlurayVid) return hasWebSrc(x.subParsed?.sources);
+            if (hasWebSrc(videoParsed?.sources)) return hasBluraySrc(x.subParsed?.sources);
+            return false;
+        });
+        if (crossMatches.length === 0) return null;
+        srcMatches = crossMatches;
+    }
 
     const durations = parsedAll.map(x => x.lastSec).filter(s => s >= 120);
     const medianDur = durations.length >= 3 ? median(durations) : 0;
-    const is25Majority = count25 > countNtsc || (count25 > 0 && dl25 > dlNtsc * 2);
+    const is25Majority = (isBlurayVid && videoCut.fpsFamily !== 'pal')
+        ? false
+        : (count25 > countNtsc || (count25 > 0 && dl25 > dlNtsc * 2));
 
     let pool;
     if (is25Majority) {
