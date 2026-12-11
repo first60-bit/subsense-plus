@@ -349,14 +349,14 @@ async function getCacheStats() {
  * SubSense+ : Wrap subtitle URLs through the sync proxy for auto timing adjustment & Arabic RTL fix.
  */
 function badgeForSubtitle(sub, { isExactHash, releaseTier, hasRef, hasFileInfo }) {
-    if (isExactHash) return '\\ud83d\\udfe2'; // green: exact videoHash match
+    if (isExactHash) return '\ud83d\udfe2'; // green: exact videoHash match
     if (hasRef) {
-        return releaseTier >= 2 ? '\\ud83d\\udfe2' : '\\ud83d\\udfe0'; // green/orange: reference alignment available
+        return releaseTier >= 2 ? '\ud83d\udfe2' : '\ud83d\udfe0'; // green/orange: reference alignment available
     }
-    if (releaseTier >= 3) return '\\ud83d\\udfe2'; // green: exact release & group
-    if (releaseTier >= 1) return '\\ud83d\\udfe0'; // orange: matching source/group
-    if (hasFileInfo) return '\\u26a1';           // bolt: FPS + Arabic RTL sync
-    return '\\u26a0\\ufe0f';                      // warning: no filename/hash from player
+    if (releaseTier >= 3) return '\ud83d\udfe2'; // green: exact release & group
+    if (releaseTier >= 1) return '\ud83d\udfe0'; // orange: matching source/group
+    if (hasFileInfo) return '\u26a1';           // bolt: FPS + Arabic RTL sync
+    return '\u26a0\ufe0f';                      // warning: no filename/hash from player
 }
 
 function formatTvLangDisplay(sub, badge) {
@@ -408,14 +408,14 @@ function applySyncProxy(subtitles, opts = {}) {
         let finalLang = tvLang;
         let finalLabel = newLabel;
         if (isAi && isBi) {
-            finalLang = `Arabic · \\ud83d\\udfe4 \\ud83c\\udf10 +EN Gemini AI · [SRT] · ${relTitle}`;
-            finalLabel = `\\ud83d\\udfe4 Bilingual (Gemini AI) · [SRT] · ${relTitle}`;
+            finalLang = `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Gemini AI · [SRT] · ${relTitle}`;
+            finalLabel = `\ud83d\udfe4 Bilingual (Gemini AI) · [SRT] · ${relTitle}`;
         } else if (isAi) {
-            finalLang = `Arabic · \\ud83d\\udfe3 \\ud83e\\udd16 Gemini AI · [SRT] · ${relTitle}`;
-            finalLabel = `\\ud83d\\udfe3 Gemini AI · [SRT] · ${relTitle}`;
+            finalLang = `Arabic · \ud83d\udfe3 \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`;
+            finalLabel = `\ud83d\udfe3 Gemini AI · [SRT] · ${relTitle}`;
         } else if (isBi) {
-            finalLang = `Arabic · \\ud83d\\udfe4 \\ud83c\\udf10 +EN Bilingual · [SRT] · ${relTitle}`;
-            finalLabel = `\\ud83d\\udfe4 Bilingual (AR+EN) · [SRT] · ${relTitle}`;
+            finalLang = `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Bilingual · [SRT] · ${relTitle}`;
+            finalLabel = `\ud83d\udfe4 Bilingual (AR+EN) · [SRT] · ${relTitle}`;
         }
 
         if (!isAi && !isBi && cleanSub.url.startsWith('http://127.0.0.1:11470')) {
@@ -463,12 +463,12 @@ function pickBestTranslationSource(subs, { videoFilename, contentType, ref }) {
     for (const s of subs) {
         if (!s || !s.url) continue;
         if (s.lang && sameLanguage('ara', s.lang)) continue;
-        if (/\\.ass$|\\?fmt=ass/i.test(s.url)) continue;
+        if (/\.ass$|\?fmt=ass/i.test(s.url)) continue;
         const isExact = !!(exactOsIds && s.id && exactOsIds.has(s.id));
         const tier = getSubtitleReleaseTier(s, videoParsed, contentType || 'series');
         const isEng = s.lang && sameLanguage('eng', s.lang) ? 1 : 0;
-        const isPalOutlier = /[-.]GDR\\b/i.test(s.fileName || s.releaseName || '') && !/[-.]GDR\\b/i.test(videoFilename || '');
-        const isHi = Boolean(s.isHI || /[\\s._-](?:HI|SDH|CC)(?:[\\s._-]|$)/i.test(`${s.fileName || ''} ${s.releaseName || ''} ${s.label || ''}`));
+        const isPalOutlier = /[-.]GDR\b/i.test(s.fileName || s.releaseName || '') && !/[-.]GDR\b/i.test(videoFilename || '');
+        const isHi = Boolean(s.isHI || /[\s._-](?:HI|SDH|CC)(?:[\s._-]|$)/i.test(`${s.fileName || ''} ${s.releaseName || ''} ${s.label || ''}`));
         const score = (isExact ? 1000 : 0) + tier * 200 + isEng * 50 - (isPalOutlier ? 80 : 0) - (isHi ? 15 : 0);
         if (score > bestScore) {
             bestScore = score;
@@ -480,7 +480,7 @@ function pickBestTranslationSource(subs, { videoFilename, contentType, ref }) {
 
 function findReferenceEnglishSub(subs, ref, fallbackEng) {
     if (ref && ref.refName) {
-        const fileIdMatch = String(ref.refName).match(/\\/file\\/(\\d+)/);
+        const fileIdMatch = String(ref.refName).match(/\/file\/(\d+)/);
         const refFileId = fileIdMatch ? fileIdMatch[1] : null;
         const refMatch = subs.find(s => s && s.url && s.lang && sameLanguage('eng', s.lang) &&
             ((refFileId && s.url.includes(refFileId)) ||
@@ -506,7 +506,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     if (!wantsArabic) return subs;
 
     const wantsEnglish = languages.some(l => sameLanguage('eng', l));
-    const humanArabicSubs = subs.filter(s => s && s.url && s.lang && sameLanguage('ara', s.lang) && !/\\.ass$|\\?fmt=ass/i.test(s.url));
+    const humanArabicSubs = subs.filter(s => s && s.url && s.lang && sameLanguage('ara', s.lang) && !/\.ass$|\?fmt=ass/i.test(s.url));
     const hasArabic = humanArabicSubs.length > 0;
     const hasAnyAiKey = Boolean(geminiApiKey || (parsedConfig && parsedConfig.openrouterApiKey));
     const canAi = hasAnyAiKey && aiTranslateMode !== 'off' && (!hasArabic || aiTranslateMode === 'always');
@@ -570,7 +570,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
             });
         } else if (hasArabic && refEng && refEng.url) {
             // Avoid combined multi-episode packs (e.g. 4x01-02, E01-E02) if a single-episode/complete Arabic track exists
-            const multiEpRe = /\\b\\d+x\\d+\\s*[-+&]\\s*\\d+|\\b[eE]\\d+\\s*[-+&]?[eE]\\d+\\b/;
+            const multiEpRe = /\b\d+x\d+\s*[-+&]\s*\d+|\b[eE]\d+\s*[-+&]?[eE]\d+\b/;
             const topAr = humanArabicSubs.find(s => !multiEpRe.test(`${s.fileName || ''} ${s.releaseName || ''}`)) || humanArabicSubs[0];
             extra.push({
                 ...topAr,
@@ -584,7 +584,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     }
 
     // External AI/machine-translated detector + Wrong-Episode guard (v4.1)
-    const EXTERNAL_AI_RE = /(?:\\b(?:machine[\\s._-]*translat\\w*|google[\\s._-]*translat\\w*|ai[\\s._-]*translat\\w*|auto[\\s._-]*translat\\w*|chatgpt|gpt-?[34]|deepl|subtitlecat)\\b|\\[ai\\]|\\.ai\\.)/i;
+    const EXTERNAL_AI_RE = /(?:\b(?:machine[\s._-]*translat\w*|google[\s._-]*translat\w*|ai[\s._-]*translat\w*|auto[\s._-]*translat\w*|chatgpt|gpt-?[34]|deepl|subtitlecat)\b|\[ai\]|\.ai\.)/i;
     const hideExtAi = Boolean(parsedConfig && parsedConfig.hideExternalAi);
     const reqS = parsed && parsed.type === 'series' ? (parseInt(parsed.season, 10) || 0) : 0;
     const reqE = parsed && parsed.type === 'series' ? (parseInt(parsed.episode, 10) || 0) : 0;
@@ -592,7 +592,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     function isWrongEpisodeSub(item) {
         if (reqS <= 0 || reqE <= 0 || !item) return false;
         const name = `${item.fileName || ''} ${item.releaseName || ''}`;
-        const m = name.match(/(?:\\bS(\\d{1,2})[\\s._-]*E(\\d{1,3})(?:\\s*[-+&]\\s*E?(\\d{1,3}))?\\b|\\b(\\d{1,2})x(\\d{1,3})(?:\\s*[-+&]\\s*(\\d{1,3}))?\\b)/i);
+        const m = name.match(/(?:\bS(\d{1,2})[\s._-]*E(\d{1,3})(?:\s*[-+&]\s*E?(\d{1,3}))?\b|\b(\d{1,2})x(\d{1,3})(?:\s*[-+&]\s*(\d{1,3}))?\b)/i);
         if (!m) return false;
         const sNum = parseInt(m[1] || m[4], 10);
         const eStart = parseInt(m[2] || m[5], 10);
@@ -623,7 +623,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
 
 function buildCustomSubtitleEntries(rows, languages) {
     if (!Array.isArray(rows) || rows.length === 0) return [];
-    const baseUrl = (process.env.SUBSENSE_BASE_URL || `http://127.0.0.1:${process.env.PORT || 3100}`).replace(/\\/+$/, '');
+    const baseUrl = (process.env.SUBSENSE_BASE_URL || `http://127.0.0.1:${process.env.PORT || 3100}`).replace(/\/+$/, '');
     const entries = [];
     const wantsEng = Array.isArray(languages) && languages.some(l => sameLanguage('eng', l));
     const hasCustomAr = rows.find(r => r.lang === 'ara');
@@ -637,7 +637,7 @@ function buildCustomSubtitleEntries(rows, languages) {
             : r.source === 'custom-ai' ? 'Custom + Gemini AI'
             : 'Custom';
         const langName = isAr ? 'Arabic' : (getLanguageName(r.lang) || r.lang);
-        const icon = r.source.startsWith('embedded') ? '\\ud83c\\udfac' : '\\ud83d\\udccc';
+        const icon = r.source.startsWith('embedded') ? '\ud83c\udfac' : '\ud83d\udccc';
         entries.push({
             id: `subsense-custom-${r.id}`,
             lang: `${langName} · ${icon} ${srcTag} · [SRT] · ${rel}`,
@@ -651,8 +651,8 @@ function buildCustomSubtitleEntries(rows, languages) {
         const rel = hasCustomAr.release_name || hasCustomEn.release_name || 'Embedded';
         entries.splice(1, 0, {
             id: `subsense-custom-bi-${hasCustomAr.id}`,
-            lang: `Arabic · \\ud83d\\udfe4 \\ud83c\\udf10 +EN Embedded/Custom · [SRT] · ${rel}`,
-            label: `\\ud83c\\udf10 Bilingual (AR+EN) · [SRT] · ${rel}`,
+            lang: `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Embedded/Custom · [SRT] · ${rel}`,
+            label: `\ud83c\udf10 Bilingual (AR+EN) · [SRT] · ${rel}`,
             url: `${baseUrl}/api/custom-sub/${hasCustomAr.id}.srt?bi=1`,
             _skipProxy: true
         });
@@ -667,13 +667,13 @@ function pickSameReleaseFallbackRef(subtitles, ctx) {
     const sourceTag = (videoParsed.sources || []).map(s => String(s).toLowerCase()).sort().join('+');
     if (!sig && !sourceTag) return null;
 
-    const multiEpRe = /\\b(?:complete|season\\s*\\d+|s\\d+\\.complete|\\d+x\\d+\\s*[-+&]\\s*\\d+|e\\d+\\s*[-+&]?e\\d+)\\b/i;
+    const multiEpRe = /\b(?:complete|season\s*\d+|s\d+\.complete|\d+x\d+\s*[-+&]\s*\d+|e\d+\s*[-+&]?e\d+)\b/i;
     let best = null;
     let bestScore = -1;
 
     for (const s of subtitles) {
         if (!s || !s.url || s._aiTranslate || s._bilingual || s._skipProxy) continue;
-        if (/\\.ass$|\\?fmt=ass/i.test(s.url)) continue;
+        if (/\.ass$|\?fmt=ass/i.test(s.url)) continue;
         const nameBlob = `${s.fileName || ''} ${s.releaseName || ''}`;
         if (multiEpRe.test(nameBlob)) continue;
         const tier = getSubtitleReleaseTier(s, videoParsed, ctx.parsed.type || 'series');
@@ -749,12 +749,12 @@ async function finalizeSubtitlesResponse(subtitles, ctx) {
         if (!hasCustomArabic) {
             const activeJob = getExtractionJob(ctx.parsed.imdbId, ctx.parsed.season, ctx.parsed.episode);
             if (activeJob && activeJob.status && activeJob.status !== 'done' && activeJob.status !== 'error') {
-                const baseUrl = (process.env.SUBSENSE_BASE_URL || `http://127.0.0.1:${process.env.PORT || 3100}`).replace(/\\/+$/, '');
+                const baseUrl = (process.env.SUBSENSE_BASE_URL || `http://127.0.0.1:${process.env.PORT || 3100}`).replace(/\/+$/, '');
                 const jobKey = encodeURIComponent(activeJob.key);
                 cleanCustom.unshift({
                     id: 'subsense-extracting-0',
-                    lang: `\\u23f3 Arabic · ${activeJob.stageLabel || 'جاري الترجمة عبر Gemini AI...'} (أعد المحاولة بعد لحظات)`,
-                    label: `\\u23f3 ${activeJob.stageLabel || 'جاري الترجمة عبر Gemini AI...'}`,
+                    lang: `\u23f3 Arabic · ${activeJob.stageLabel || 'جاري الترجمة عبر Gemini AI...'} (أعد المحاولة بعد لحظات)`,
+                    label: `\u23f3 ${activeJob.stageLabel || 'جاري الترجمة عبر Gemini AI...'}`,
                     url: `${baseUrl}/api/custom-sub/pending.srt?job=${jobKey}`
                 });
             }
@@ -771,12 +771,12 @@ async function finalizeSubtitlesResponse(subtitles, ctx) {
             geminiApiKey: ctx.geminiApiKey
         });
         if (job && job.status !== 'error') {
-            const baseUrl = (process.env.SUBSENSE_BASE_URL || `http://127.0.0.1:${process.env.PORT || 3100}`).replace(/\\/+$/, '');
+            const baseUrl = (process.env.SUBSENSE_BASE_URL || `http://127.0.0.1:${process.env.PORT || 3100}`).replace(/\/+$/, '');
             const jobKey = encodeURIComponent(job.key);
             return [{
                 id: 'subsense-extracting-0',
-                lang: '\\u23f3 Arabic · جاري استخراج وترجمة الفيديو بالخلفية (أعد المحاولة بعد 1–2 دقيقة)',
-                label: '\\u23f3 جاري استخراج وترجمة الفيديو بالخلفية...',
+                lang: '\u23f3 Arabic · جاري استخراج وترجمة الفيديو بالخلفية (أعد المحاولة بعد 1–2 دقيقة)',
+                label: '\u23f3 جاري استخراج وترجمة الفيديو بالخلفية...',
                 url: `${baseUrl}/api/custom-sub/pending.srt?job=${jobKey}`
             }];
         }
