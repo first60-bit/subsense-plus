@@ -1279,10 +1279,20 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
         const isPalTagged = (x) => /\b(?:pdtv|dvb|pal|25fps)\b/i.test(x.name);
         const normalMatches = srcMatches.filter(x => !isEffectively25(x) && !isShortOutlier(x) && !isPalTagged(x));
 
-        if (normalMatches.length === 0 && medianDur > 0 && srcMatches.every(isShortOutlier)) {
-            return null;
+        if (normalMatches.length === 0 && videoCut.fpsFamily !== 'pal' &&
+            srcMatches.every(x => x.isExplicit25 || isShortOutlier(x) || isPalTagged(x))) {
+            const crossNormal = parsedAll.filter(x =>
+                (hasBluraySrc(x.subParsed?.sources) || hasWebSrc(x.subParsed?.sources)) &&
+                !isEffectively25(x) && !isShortOutlier(x) && !isPalTagged(x)
+            );
+            if (crossNormal.length > 0) {
+                pool = crossNormal;
+            } else {
+                return null;
+            }
+        } else {
+            pool = normalMatches.length > 0 ? normalMatches : srcMatches;
         }
-        pool = normalMatches.length > 0 ? normalMatches : srcMatches;
     }
 
     if (videoCut.regionCut) {
