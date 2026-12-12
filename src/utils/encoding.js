@@ -76,23 +76,40 @@ function looksLikeWindows1256Arabic(buf) {
 }
 
 /**
- * Repair UTF-8 Arabic text that was previously saved/served after being misread as Windows-1252/Latin-1 ("Ø§Ù„...").
+ * Repair UTF-8 Arabic text that was previously saved/served after being misread as Windows-1252/Latin-1 ("Ø§Ù„..."),
+ * or Windows-1256 Arabic bytes misdecoded as Latin-1/Windows-1252 into UTF-8 ("ÊãøÊ ÇáÊÑÌãÉ...").
  */
 function repairArabicMojibake(text) {
     if (!text || ARABIC_CHAR_RE.test(text)) {
         ARABIC_CHAR_RE.lastIndex = 0;
         return text;
     }
-    if (!MOJIBAKE_AR_RE.test(text)) return text;
-    try {
-        const rawBytes = iconv.encode(text, 'windows-1252');
-        const candidate = rawBytes.toString('utf-8');
-        const arMatches = candidate.match(ARABIC_CHAR_RE);
-        const badCount = (candidate.match(/\uFFFD/g) || []).length;
-        if (arMatches && arMatches.length >= 6 && badCount <= Math.max(2, Math.floor(arMatches.length * 0.05))) {
-            return candidate;
-        }
-    } catch (_) {}
+    if (MOJIBAKE_AR_RE.test(text)) {
+        try {
+            const rawBytes = iconv.encode(text, 'windows-1252');
+            const candidate = rawBytes.toString('utf-8');
+            const arMatches = candidate.match(ARABIC_CHAR_RE);
+            const badCount = (candidate.match(/\uFFFD/g) || []).length;
+            if (arMatches && arMatches.length >= 6 && badCount <= Math.max(2, Math.floor(arMatches.length * 0.05))) {
+                return candidate;
+            }
+        } catch (_) {}
+    }
+    // Windows-1256 Arabic misread as ISO-8859-1/Windows-1252 (e.g. "ÇáÊÑÌãÉ")
+    const latinHigh = text.match(/[\u00C0-\u00FF]/g);
+    if (latinHigh && latinHigh.length >= 12) {
+        try {
+            const rawBytes = iconv.encode(text, 'windows-1252');
+            if (looksLikeWindows1256Arabic(rawBytes)) {
+                const candidate = iconv.decode(rawBytes, 'windows-1256');
+                const arMatches = candidate.match(ARABIC_CHAR_RE);
+                const badCount = (candidate.match(/\uFFFD/g) || []).length;
+                if (arMatches && arMatches.length >= 12 && badCount <= 2) {
+                    return candidate;
+                }
+            }
+        } catch (_) {}
+    }
     return text;
 }
 

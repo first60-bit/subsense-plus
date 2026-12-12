@@ -40,6 +40,7 @@ const {
     bufferToText,
     contentTypeFor
 } = require('../utils/archive');
+const { repairArabicMojibake } = require('../utils/encoding');
 
 /**
  * SSRF guard, two layers.
@@ -1046,7 +1047,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v22:${digest}`;
+    return `sync:v23:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1254,7 +1255,8 @@ router.get('/sync-proxy', async (req, res) => {
 
         const prepareCandidate = (rawText) => {
             const fmt = detectSubFormat(rawText);
-            let txt = (fmt === 'srt' || fmt === 'vtt') ? cleanSubtitleAds(rawText, fmt) : rawText;
+            let txt = repairArabicMojibake(rawText);
+            txt = (fmt === 'srt' || fmt === 'vtt') ? cleanSubtitleAds(txt, fmt) : txt;
             if (translate !== 'ara' && !keepSdh && (fmt === 'srt' || fmt === 'vtt')) {
                 txt = cleanHumanSdh(txt, fmt);
             }
@@ -1461,22 +1463,27 @@ router.get('/sync-proxy', async (req, res) => {
             return aligned;
         };
 
-        const isGoodAlignment = (al) => Boolean(al && (al.matched >= 15 || al.inlierRatio >= 0.22));
+        const isGoodAlignment = (al, refList) => {
+            if (!al) return false;
+            if (refList && refList.length < 60) return al.matched >= 12 && (al.inlierRatio || 0) >= 0.62;
+            return al.matched >= 15 && (al.inlierRatio || 0) >= 0.45;
+        };
         const activeRefStarts = noSync ? null : resolvedRefStarts;
         const primaryTooShort = Boolean(primaryPrep && primaryPrep.cueCount < 10);
         let aligned = (!primaryFailed && !primaryTooShort && activeRefStarts && activeRefStarts.length >= 12)
             ? await alignCandidate(subContent, format, activeRefStarts, effectiveRefKey)
             : null;
 
-        if (autoFallbacks.length > 0 && (primaryFailed || primaryTooShort || (activeRefStarts && activeRefStarts.length >= 12 && !isGoodAlignment(aligned)))) {
+        if (autoFallbacks.length > 0 && (primaryFailed || primaryTooShort || (activeRefStarts && activeRefStarts.length >= 12 && !isGoodAlignment(aligned, activeRefStarts)))) {
             if (primaryFailed && /internal proxy 404/i.test(String(subContentRaw.__fetchErr.message || ''))) {
                 recordDeadSubtitleUrl(normalizedUrl).catch(() => {});
             }
             const fbStart = Date.now();
             let fallbackBackup = null;
+            let bestFallback = null;
             let wonFallback = false;
 
-            for (let i = 0; i < autoFallbacks.length && i < 3; i++) {
+            for (let i = 0; i < autoFallbacks.length && i < 4; i++) {
                 if (Date.now() - fbStart > 12000) break;
                 const fb = autoFallbacks[i];
                 try {
@@ -1488,7 +1495,7 @@ router.get('/sync-proxy', async (req, res) => {
 
                     if (activeRefStarts && activeRefStarts.length >= 12) {
                         const fbAligned = await alignCandidate(fbPrep.content, fbPrep.format, activeRefStarts, effectiveRefKey);
-                        if (isGoodAlignment(fbAligned)) {
+                        if (isGoodAlignment(fbAligned, activeRefStarts)) {
                             subContent = fbPrep.content;
                             format = fbPrep.format;
                             aligned = fbAligned;
@@ -1497,6 +1504,9 @@ router.get('/sync-proxy', async (req, res) => {
                             wonFallback = true;
                             log('info', `[sync-proxy] AUTO silent fallback -> candidate #${i + 2} (${fb.subfile || fbNorm.slice(-40)})`);
                             break;
+                        }
+                        if (fbAligned && (!bestFallback || (fbAligned.inlierRatio || 0) > (bestFallback.aligned.inlierRatio || 0))) {
+                            bestFallback = { prep: fbPrep, aligned: fbAligned, subfile: fb.subfile, idx: i + 2, norm: fbNorm };
                         }
                     } else {
                         subContent = fbPrep.content;
@@ -1510,6 +1520,16 @@ router.get('/sync-proxy', async (req, res) => {
                 } catch (fbErr) {
                     log('debug', `[sync-proxy] AUTO fallback #${i + 2} skipped: ${fbErr.message}`);
                 }
+            }
+
+            if (!wonFallback && bestFallback && (bestFallback.aligned.inlierRatio || 0) >= ((aligned && aligned.inlierRatio) || 0) + 0.15) {
+                subContent = bestFallback.prep.content;
+                format = bestFallback.prep.format;
+                aligned = bestFallback.aligned;
+                activeSubfile = bestFallback.subfile || activeSubfile;
+                autoFallbackTag = `auto-fb#${bestFallback.idx}`;
+                wonFallback = true;
+                log('info', `[sync-proxy] AUTO silent fallback -> best candidate #${bestFallback.idx} (${bestFallback.subfile || bestFallback.norm.slice(-40)})`);
             }
 
             if (!wonFallback && primaryFailed) {

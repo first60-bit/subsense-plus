@@ -692,7 +692,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
             const autoFallbacks = rankedArHuman
                 .slice(1)
                 .filter((c) => c && c.url && c.url !== topHuman.url && !c.url.startsWith('http://127.0.0.1:11470') && !c.url.includes('/sync-proxy') && !/\.ass$|\?fmt=ass/i.test(c.url))
-                .slice(0, 3)
+                .slice(0, 4)
                 .map((c) => ({ url: c.url, subfile: c.fileName || c.releaseName || '' }));
             rankedArHuman[0] = { ...topHuman, _isAutoBest: true, _autoFallbacks: autoFallbacks };
         }
