@@ -478,9 +478,9 @@ function buildPiecewiseMapper(anchors, scale, subStarts) {
     };
 }
 
-function buildSpeechVec(intervals, scale = 1.0, binMs = 500) {
+function buildSpeechVec(intervals, scale = 1.0, binMs = 500, padMs = 320000) {
     const endMs = intervals.length ? intervals[intervals.length - 1][1] * scale : 0;
-    const len = Math.ceil((endMs + 320000) / binMs) + 20;
+    const len = Math.ceil((endMs + padMs) / binMs) + 20;
     const vec = new Float32Array(len);
     for (const [s0, e0] of intervals) {
         const s = Math.floor((s0 * scale) / binMs);
@@ -736,7 +736,7 @@ function buildOptimalPiecewiseMapper(anchors, scale, subGrid, refGrid, binMs) {
  * Scene-by-scene piecewise alignment using 0.5s speech-activity Pearson correlation,
  * Viterbi DP, and prefix-sum commercial-break boundary detection.
  */
-function findPiecewiseAlignment(subInput, refInput) {
+function findPiecewiseAlignment(subInput, refInput, centerOffsetMs = 0) {
     const subIntervalsAll = normalizeIntervals(subInput);
     const refIntervals = normalizeIntervals(refInput);
     if (subIntervalsAll.length < 40 || refIntervals.length < 40) return null;
@@ -750,18 +750,22 @@ function findPiecewiseAlignment(subInput, refInput) {
     const subStartsAll = subIntervalsAll.map(iv => iv[0]);
     const refStarts = refIntervals.map(iv => iv[0]);
     const BIN_MS = 500;
-    const refGrid = buildSpeechVec(refIntervals, 1.0, BIN_MS);
+    const wideMode = Math.abs(centerOffsetMs || 0) > 80000;
+    const minShiftMs = wideMode ? Math.min(-120000, Math.max(-360000, Math.round(centerOffsetMs - 140000))) : -120000;
+    const maxShiftMs = wideMode ? Math.max(180000, Math.min(360000, Math.round(centerOffsetMs + 140000))) : 180000;
+    const padMs = Math.max(320000, Math.max(Math.abs(minShiftMs), Math.abs(maxShiftMs)) + 60000);
+    const refGrid = buildSpeechVec(refIntervals, 1.0, BIN_MS, padMs);
     const scalesToTry = [1.0, 23.976 / 25.0, 25.0 / 23.976, 24.0 / 25.0, 25.0 / 24.0];
     let scale1Best = null;
     let nonScale1Best = null;
 
     const WIN = 42;
     const STEP = 10;
-    const minShiftB = Math.round(-120000 / BIN_MS);
-    const maxShiftB = Math.round(180000 / BIN_MS);
+    const minShiftB = Math.round(minShiftMs / BIN_MS);
+    const maxShiftB = Math.round(maxShiftMs / BIN_MS);
 
     for (const scale of scalesToTry) {
-        const subGrid = buildSpeechVec(subIntervals, scale, BIN_MS);
+        const subGrid = buildSpeechVec(subIntervals, scale, BIN_MS, padMs);
         const windows = [];
 
         for (let start = 0; start < subIntervals.length; start += STEP) {
@@ -853,9 +857,10 @@ function findPiecewiseAlignment(subInput, refInput) {
         const dp = windows.map(w => w.cands.map(() => ({ best: -Infinity, prev: -1 })));
         for (let j = 0; j < windows[0].cands.length; j++) {
             const c = windows[0].cands[j];
-            dp[0][j].best = (c.offsetMs < -115000 || c.offsetMs > 175000) ? -Infinity : (c.corr * 100 - Math.abs(c.offsetMs) * 0.0004);
+            dp[0][j].best = (c.offsetMs < minShiftMs + 5000 || c.offsetMs > maxShiftMs - 5000) ? -Infinity : (c.corr * 100 - Math.abs(c.offsetMs) * 0.0004);
         }
 
+        const maxDeltaMs = wideMode ? 150000 : 95000;
         for (let i = 1; i < windows.length; i++) {
             const dt = Math.max(1000, windows[i].midMs - windows[i - 1].midMs);
             for (let j = 0; j < windows[i].cands.length; j++) {
@@ -864,7 +869,7 @@ function findPiecewiseAlignment(subInput, refInput) {
                     if (dp[i - 1][p].best === -Infinity) continue;
                     const prev = windows[i - 1].cands[p];
                     const delta = cur.offsetMs - prev.offsetMs;
-                    if (delta < -dt * 0.55 || Math.abs(delta) > 95000) continue;
+                    if (delta < -dt * 0.55 || Math.abs(delta) > maxDeltaMs) continue;
                     let pen = Math.abs(delta) <= 1000
                         ? Math.abs(delta) * 0.0005
                         : (10 + Math.abs(delta) * 0.0006);
@@ -1019,7 +1024,7 @@ function findBestAlignment(subInput, refInput) {
         return gateAlignment(globalBest);
     }
 
-    const piecewiseBest = findPiecewiseAlignment(subIntervals, refIntervals);
+    const piecewiseBest = findPiecewiseAlignment(subIntervals, refIntervals, globalBest ? globalBest.offsetMs : 0);
     if (piecewiseBest && piecewiseBest.inlierRatio >= 0.26 && piecewiseBest.avgCorr >= 0.34 &&
         (!globalBest || piecewiseBest.matched >= Math.ceil(globalBest.matched * 1.12) || (piecewiseBest.avgCorr >= 0.44 && piecewiseBest.matched > globalBest.matched))) {
         return gateAlignment(piecewiseBest);
