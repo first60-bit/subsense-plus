@@ -490,9 +490,26 @@ async function probeEmbeddedSubtitleTracks(fileUrl, authHeader) {
         return best;
     };
 
+    // Priority list for timing reference extraction: never pick a forced track if any full dialogue track exists.
+    const syncScore = (t) => {
+        let s = t.isForced ? 0 : 1000;
+        const isEng = t.lang === 'eng' || t.lang === 'en' || /eng/i.test(t.title);
+        const isAra = t.lang === 'ara' || t.lang === 'ar' || /arab/i.test(t.title);
+        if (isEng) s += 300;
+        else if (isAra) s += 200;
+        else if (t.lang === 'und' || !t.lang) s += 100;
+        else s += 50;
+        if (!t.isSdh) s += 20;
+        if (t.codec === 'subrip' || t.codec === 'srt') s += 10;
+        else if (t.codec === 'webvtt' || t.codec === 'ass' || t.codec === 'ssa') s += 5;
+        return s;
+    };
+    const syncTracks = textStreams.slice().sort((a, b) => syncScore(b) - syncScore(a));
+
     return {
         allCount: streams.length,
         textStreams,
+        syncTracks,
         bestArabic: pickBest('ara'),
         bestEnglish: pickBest('eng'),
         durationSec,
@@ -566,7 +583,7 @@ function sampleSubtitleWindow(fileUrl, authHeader, streamIndex, startSec, opts =
 
 /**
  * Lightweight sparse MKV subtitle sampler using HTTP Range seek (-ss before -i).
- * Reads only 3 short windows (~3% of file size) instead of downloading the entire MKV.
+ * Reads short windows in parallel (~2-3.5s total) instead of downloading the entire MKV.
  */
 async function extractSparseTrackAsSrt(fileUrl, authHeader, streamIndex, durationSec, opts = {}) {
     const dur = Number(durationSec) || 0;
@@ -579,34 +596,35 @@ async function extractSparseTrackAsSrt(fileUrl, authHeader, streamIndex, duratio
         return normalizeSubtitleText(raw);
     }
 
-    const baseFractions = dur >= 500 ? [0.08, 0.28, 0.50, 0.72, 0.90] : [0.15, 0.65];
+    const baseFractions = dur >= 500 ? [0.08, 0.28, 0.50, 0.72, 0.90] : [0.15, 0.48, 0.78];
+    const windowOpts = {
+        maxCues: opts.maxCuesPerWindow || 6,
+        maxSpanSec: opts.maxSpanSec || 20,
+        timeoutMs: opts.windowTimeoutMs || 5000,
+        signal
+    };
+
+    const rawChunks = await Promise.all(
+        baseFractions.map((frac) => {
+            if (signal && signal.aborted) return '';
+            const startS = Math.max(15, Math.min(Math.floor(dur - 45), Math.floor(dur * frac)));
+            return sampleSubtitleWindow(fileUrl, authHeader, streamIndex, startS, windowOpts).catch(() => '');
+        })
+    );
+
     const chunks = [];
     let totalCueCount = 0;
-
-    for (const frac of baseFractions) {
-        if (signal && signal.aborted) break;
-        const startS = Math.max(15, Math.min(Math.floor(dur - 45), Math.floor(dur * frac)));
-        const raw = await sampleSubtitleWindow(fileUrl, authHeader, streamIndex, startS, {
-            maxCues: opts.maxCuesPerWindow || 5,
-            maxSpanSec: opts.maxSpanSec || 25,
-            timeoutMs: opts.windowTimeoutMs || 8000,
-            signal
-        });
+    for (const raw of rawChunks) {
         if (raw) {
             chunks.push(raw);
             totalCueCount += (raw.match(/-->/g) || []).length;
         }
     }
 
-    // Only grab 1 short fallback window if < 6 cues were found across 3 windows
-    if (totalCueCount < 6 && dur >= 500 && !(signal && signal.aborted)) {
-        const startS = Math.floor(dur * 0.30);
-        const raw = await sampleSubtitleWindow(fileUrl, authHeader, streamIndex, startS, {
-            maxCues: opts.maxCuesPerWindow || 5,
-            maxSpanSec: opts.maxSpanSec || 25,
-            timeoutMs: opts.windowTimeoutMs || 8000,
-            signal
-        });
+    // Grab 1 short fallback window if < 12 cues were found across the parallel batch
+    if (totalCueCount < 12 && dur >= 500 && !(signal && signal.aborted)) {
+        const startS = Math.floor(dur * 0.38);
+        const raw = await sampleSubtitleWindow(fileUrl, authHeader, streamIndex, startS, windowOpts).catch(() => '');
         if (raw) chunks.push(raw);
     }
 

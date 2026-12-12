@@ -9,7 +9,7 @@ const inflight = require('../cache/inflight');
 const { filterDeadSubtitles } = require('../cache/deadSubtitles');
 const metrics = require('../infra/metrics');
 const { prioritizeByLanguage, buildEntries, wrapSyncProxy, registerAutoFallbacks } = require('../utils/format');
-const { resolveReferenceForVideo, getSubtitleReleaseTier, recordRecentTitleRef } = require('../sync/referenceSync');
+const { resolveReferenceForVideo, getSubtitleReleaseTier, recordRecentTitleRef, normMkvRefKey, getReferenceStarts } = require('../sync/referenceSync');
 const { getCustomSubtitles, isEmbeddedExtractionConfigured, triggerEmbeddedExtraction, getExtractionJob } = require('../sync/embeddedExtractor');
 const { sameLanguage, getLanguageName } = require('../languages');
 const { adaptForMatcher } = require('../utils/mediaParser');
@@ -356,15 +356,12 @@ async function getCacheStats() {
 /**
  * SubSense+ : Wrap subtitle URLs through the sync proxy for auto timing adjustment & Arabic RTL fix.
  */
-function badgeForSubtitle(sub, { isExactHash, releaseTier, hasRef, hasFileInfo }) {
+function badgeForSubtitle(sub, { isExactHash, releaseTier, hasRef, hasVerifiedVideoRef, isSeasonPack, hasFileInfo }) {
     if (isExactHash) return '\ud83d\udfe2'; // green: exact videoHash match
-    if (hasRef) {
-        return releaseTier >= 2 ? '\ud83d\udfe2' : '\ud83d\udfe0'; // green/orange: reference alignment available
-    }
-    if (releaseTier >= 3) return '\ud83d\udfe2'; // green: exact release & group
-    if (releaseTier >= 1) return '\ud83d\udfe0'; // orange: matching source/group
-    if (hasFileInfo) return '\u26a1';           // bolt: FPS + Arabic RTL sync
-    return '\u26a0\ufe0f';                      // warning: no filename/hash from player
+    if (hasVerifiedVideoRef && !isSeasonPack) return '\ud83d\udfe2'; // green: verified against MKV embedded timing or videoHash
+    if (hasRef || releaseTier >= 2) return '\ud83d\udfe0'; // orange: release name or text-ref matched (unverified against MKV/hash)
+    if (releaseTier >= 1 || hasFileInfo) return '\u26a1'; // bolt: source/FPS + Arabic RTL sync
+    return '\u26a0\ufe0f'; // warning: no filename/hash from player
 }
 
 function formatTvLangDisplay(sub, badge) {
@@ -386,6 +383,8 @@ function applySyncProxy(subtitles, opts = {}) {
     const videoParsed = hasFilename ? adaptForMatcher(videoFilename) : null;
     const exactOsIds = (ref && ref.exactOsIds) || null;
     const hasRef = !!(ref && (ref.hasCachedStarts || ref.refUrl));
+    const hasVerifiedVideoRef = !!(ref && (ref.fromMkv || ref.fromHash));
+    const seasonPackBadgeRe = /\bS\d{1,2}(?![\s._-]?E\d)\b|\b(?:complete|season[\s._-]?\d+)\b/i;
 
     return subtitles.map((sub) => {
         if (!sub.url || sub.url.includes('/sync-proxy') || sub.url.includes('/api/custom-sub/') || sub._skipProxy) {
@@ -398,7 +397,9 @@ function applySyncProxy(subtitles, opts = {}) {
         }
         const isExactHash = !!(exactOsIds && exactOsIds.size > 0 && sub.id && exactOsIds.has(sub.id));
         const releaseTier = getSubtitleReleaseTier(sub, videoParsed, contentType);
-        const badge = badgeForSubtitle(sub, { isExactHash, releaseTier, hasRef, hasFileInfo });
+        const nameBlob = `${sub.fileName || ''} ${sub.releaseName || ''}`;
+        const isSeasonPack = seasonPackBadgeRe.test(nameBlob);
+        const badge = badgeForSubtitle(sub, { isExactHash, releaseTier, hasRef, hasVerifiedVideoRef, isSeasonPack, hasFileInfo });
         const tvLang = formatTvLangDisplay(sub, badge);
         const newLabel = sub.label ? `${badge} ${sub.label}` : sub.label;
 
@@ -666,8 +667,9 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
         const tier = videoParsed ? getSubtitleReleaseTier(s, videoParsed, parsed.type || 'series') : 0;
         const cut = hasFilename ? scoreCutCompatibility(filename, nameBlob) * 4 : 0;
         const isMulti = multiEpRe.test(nameBlob);
+        const isSeasonOnlyPack = /\bS\d{1,2}(?![\s._-]?E\d)\b/i.test(nameBlob);
         const isHi = Boolean(s.isHI || /[\s._-](?:HI|SDH|CC)(?:[\s._-]|$)/i.test(`${nameBlob} ${s.label || ''}`));
-        return (isExact ? 1000 : 0) + tier * 200 + cut - (isMulti ? 150 : 0) - (isHi ? 20 : 0);
+        return (isExact ? 1000 : 0) + tier * 200 + cut - (isMulti ? 150 : 0) - (isSeasonOnlyPack ? 45 : 0) - (isHi ? 20 : 0);
     };
 
     const rankedArHuman = arHuman
@@ -800,6 +802,16 @@ async function finalizeSubtitlesResponse(subtitles, ctx) {
         const fallbackRef = pickSameReleaseFallbackRef(uniqueSubtitles, ctx);
         if (fallbackRef) {
             ref = ref ? { ...ref, ...fallbackRef, exactOsIds: ref.exactOsIds || fallbackRef.exactOsIds } : fallbackRef;
+        }
+    }
+    if (isRealFilename(ctx.filename) && !(ref && ref.fromMkv)) {
+        const mkvKey = normMkvRefKey(ctx.filename);
+        const cachedMkv = mkvKey ? await getReferenceStarts(mkvKey) : null;
+        if (cachedMkv && cachedMkv.starts && cachedMkv.starts.length >= 12) {
+            ref = {
+                ...(ref || { refKey: mkvKey, refUrl: null, exactOsIds: new Set(), hasCachedStarts: true, fromHash: false }),
+                fromMkv: true
+            };
         }
     }
     if (ref && ref.refKey && ctx.parsed && ctx.parsed.imdbId) {

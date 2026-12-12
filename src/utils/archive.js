@@ -150,14 +150,81 @@ const TRACK_PREFERENCE = {
     forced: { commentary: -100, forced: 100, hi:  -50, plain: -50, none:  0 }
 };
 
+/**
+ * Extract explicit season/episode numbers from an archive entry name.
+ */
+function extractExplicitEpisode(name) {
+    if (!name) return null;
+    const m = String(name).match(/(?:[sS](\d{1,2})[\s._-]*[eE](\d{1,3})|(\d{1,2})x(\d{1,3}))(?!\d)/);
+    if (!m) return null;
+    return {
+        season: parseInt(m[1] || m[3], 10),
+        episode: parseInt(m[2] || m[4], 10)
+    };
+}
+
+function detectArchiveSourceFamily(name) {
+    const s = String(name || '').toLowerCase();
+    if (/\b(?:web-?dl|web-?rip|web)\b/.test(s)) return 'web';
+    if (/\b(?:hdtv|pdtv|dsr)\b/.test(s)) return 'hdtv';
+    if (/\b(?:blu-?ray|bd-?rip|br-?rip|remux)\b/.test(s)) return 'bluray';
+    if (/\b(?:dvd|dvd-?rip)\b/.test(s)) return 'dvd';
+    return '';
+}
+
+function extractArchiveReleaseGroup(name) {
+    const stem = String(name || '').replace(/\.[a-z0-9]{2,4}$/i, '');
+    const m = stem.match(/-([A-Za-z0-9]{2,20})(?:\.[A-Za-z]{2,4})?$/);
+    return m ? m[1].toLowerCase() : '';
+}
+
+function scoreArchiveReleaseAffinity(entryName, videoFilename) {
+    if (!entryName || !videoFilename) return 0;
+    let score = 0;
+
+    const vFamily = detectArchiveSourceFamily(videoFilename);
+    const eFamily = detectArchiveSourceFamily(entryName);
+    if (vFamily && eFamily) {
+        score += (vFamily === eFamily) ? 35 : -35;
+    }
+
+    const vGroup = extractArchiveReleaseGroup(videoFilename);
+    const eGroup = extractArchiveReleaseGroup(entryName);
+    if (vGroup && eGroup && vGroup === eGroup) {
+        score += 40;
+    }
+
+    const services = ['amzn', 'dsnp', 'nf', 'atvp', 'hmax', 'hulu', 'pcok'];
+    const vLower = videoFilename.toLowerCase();
+    const eLower = entryName.toLowerCase();
+    for (const svc of services) {
+        const re = new RegExp(`\\b${svc}\\b`);
+        if (re.test(vLower) && re.test(eLower)) {
+            score += 15;
+            break;
+        }
+    }
+
+    const vToks = new Set(vLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 3));
+    const eToks = new Set(eLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 3));
+    let shared = 0;
+    for (const t of vToks) {
+        if (eToks.has(t)) shared++;
+    }
+    score += Math.min(18, shared * 3);
+    return score;
+}
+
 /** Of the files matching the episode, the one closest to what the entry claims to be. */
-function pickTrack(matches, track) {
+function pickTrack(matches, track, filename = null) {
     if (!matches || matches.length === 0) return null;
     const table = TRACK_PREFERENCE[track] || TRACK_PREFERENCE.plain;
     let best = null;
     let bestScore = -Infinity;
     for (const entry of matches) {
-        const score = table[trackTypeOf(entry.name) || 'none'];
+        const trackScore = table[trackTypeOf(entry.name) || 'none'];
+        const releaseScore = (matches.length > 1 && filename) ? scoreArchiveReleaseAffinity(entry.name, filename) : 0;
+        const score = trackScore * 10 + releaseScore;
         if (score > bestScore) { best = entry; bestScore = score; }
     }
     return best;
@@ -169,7 +236,7 @@ function pickTrack(matches, track) {
  * Priority:
  *   1. season+episode pattern (S01E07)
  *   2. episode-only pattern (E07, x07, .07.)
- *   3. filename token overlap (>=3 shared tokens)
+ *   3. filename token overlap (>=3 shared tokens, never crossing explicit episode numbers)
  *   4. first SRT, then first entry
  *
  * If `episode` is set and no candidate matches, returns null (caller should 404).
@@ -194,7 +261,7 @@ function selectSubtitleEntry(entries, { season, episode, filename, langPatterns,
     if (epNum) {
         if (seNum) {
             const exact = new RegExp(`[sS]0*${season}[eE]${epNum}(?!\\d)`, 'i');
-            const hit = pickTrack(entries.filter((e) => exact.test(e.name)), track);
+            const hit = pickTrack(entries.filter((e) => exact.test(e.name)), track, filename);
             if (hit) return hit;
         }
 
@@ -214,13 +281,26 @@ function selectSubtitleEntry(entries, { season, episode, filename, langPatterns,
             }
             return patterns.some((p) => p.test(entry.name));
         });
-        const hit = pickTrack(matched, track);
+        const hit = pickTrack(matched, track, filename);
         if (hit) return hit;
+
+        // If archive entries carry explicit episode numbers (e.g. a season pack),
+        // never fall through to token overlap when the requested episode is missing.
+        if (entries.some((e) => extractExplicitEpisode(e.name) !== null)) {
+            return null;
+        }
     }
 
     if (filename) {
+        const reqEp = episode != null ? parseInt(episode, 10) : null;
+        const reqSe = season != null ? parseInt(season, 10) : null;
         const fnameTokens = String(filename).toLowerCase().split(/[\.\-_\s]+/);
         for (const entry of entries) {
+            const explicit = extractExplicitEpisode(entry.name);
+            if (explicit) {
+                if (reqEp && explicit.episode !== reqEp) continue;
+                if (reqSe && explicit.season !== reqSe) continue;
+            }
             const entryTokens = entry.name.toLowerCase().split(/[\.\-_\s]+/);
             const overlap = fnameTokens.filter((t) => t && entryTokens.includes(t)).length;
             if (overlap >= 3) return entry;

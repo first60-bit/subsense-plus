@@ -1046,7 +1046,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v20:${digest}`;
+    return `sync:v21:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1191,7 +1191,7 @@ router.get('/sync-proxy', async (req, res) => {
                         pendingMkvPromise = waitForMkvRef(mkvKey, 8500);
                     }
                 } else {
-                    const mkvStarts = await waitForMkvRef(mkvKey, 9000);
+                    const mkvStarts = await waitForMkvRef(mkvKey, 6500);
                     if (mkvStarts && mkvStarts.length >= 12) {
                         effectiveRefKey = mkvKey;
                         preResolvedMkvStarts = mkvStarts;

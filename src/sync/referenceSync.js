@@ -292,16 +292,30 @@ function findGlobalAlignment(subStarts, refStarts) {
             peaks.push(0);
         }
 
+        const isSparseRef = refStarts.length <= 60 && subStarts.length >= refStarts.length * 2;
+        const isSparseSub = subStarts.length <= 60 && refStarts.length >= subStarts.length * 2;
+
         for (const peakBin of peaks) {
             const coarseOffset = peakBin * BIN_MS;
 
             const coarsePairs = [];
-            for (const tSub of subStarts) {
-                const target = tSub * scale + coarseOffset;
-                const idx = nearestIndex(refStarts, target);
-                const err = refStarts[idx] - target;
-                if (Math.abs(err) <= 800) {
-                    coarsePairs.push([tSub, refStarts[idx]]);
+            if (isSparseRef) {
+                for (const tRef of refStarts) {
+                    const expectedSub = (tRef - coarseOffset) / scale;
+                    const idx = nearestIndex(subStarts, expectedSub);
+                    const tSub = subStarts[idx];
+                    if (Math.abs(tSub * scale + coarseOffset - tRef) <= 800) {
+                        coarsePairs.push([tSub, tRef]);
+                    }
+                }
+            } else {
+                for (const tSub of subStarts) {
+                    const target = tSub * scale + coarseOffset;
+                    const idx = nearestIndex(refStarts, target);
+                    const err = refStarts[idx] - target;
+                    if (Math.abs(err) <= 800) {
+                        coarsePairs.push([tSub, refStarts[idx]]);
+                    }
                 }
             }
             if (coarsePairs.length < 10) continue;
@@ -309,18 +323,34 @@ function findGlobalAlignment(subStarts, refStarts) {
             let finalScale = scale;
             let finalOffset = coarseOffset + median(coarsePairs.map(([x, y]) => y - (x * scale + coarseOffset)));
 
-            const fit = fitLeastSquares(coarsePairs);
-            if (fit && fit.slope >= 0.94 && fit.slope <= 1.07 && Math.abs(fit.slope - scale) < 0.015) {
-                finalScale = fit.slope;
-                finalOffset = fit.intercept;
+            if (isSparseRef) {
+                // Tight 1-to-1 pass within +-350ms to eliminate coarse-bin noise on sparse MKV anchors
+                const tightPairs = [];
+                for (const tRef of refStarts) {
+                    const expectedSub = (tRef - finalOffset) / scale;
+                    const idx = nearestIndex(subStarts, expectedSub);
+                    const tSub = subStarts[idx];
+                    if (Math.abs(tSub * scale + finalOffset - tRef) <= 350) {
+                        tightPairs.push([tSub, tRef]);
+                    }
+                }
+                if (tightPairs.length >= 10) {
+                    finalOffset = median(tightPairs.map(([x, y]) => y - x * scale));
+                }
+            } else {
+                const fit = fitLeastSquares(coarsePairs);
+                if (fit && fit.slope >= 0.94 && fit.slope <= 1.07 && Math.abs(fit.slope - scale) < 0.015) {
+                    finalScale = fit.slope;
+                    finalOffset = fit.intercept;
+                }
             }
 
-            if (Math.abs(finalScale - 1.0) < 0.00008) {
+            const scaleSnapEps = (isSparseRef || isSparseSub) ? 0.0007 : 0.00008;
+            if (Math.abs(finalScale - 1.0) < scaleSnapEps) {
                 finalScale = 1.0;
                 finalOffset = median(coarsePairs.map(([x, y]) => y - x));
             }
 
-            const isSparseRef = refStarts.length <= 60 && subStarts.length >= refStarts.length * 2;
             const errors = [];
             let matchedMinRef = Infinity;
             let matchedMaxRef = -Infinity;
@@ -1028,9 +1058,12 @@ function releaseMatchTier(videoParsed, subParsed, contentType) {
     const groupExact = !!(vGroup && sGroup && vGroup === sGroup);
     const groupPartial = !!(vGroup && sGroup && !groupExact && (vGroup.includes(sGroup) || sGroup.includes(vGroup)));
 
+    const isWebSrc = (s) => /^(?:web|web-?dl|web-?rip)$/i.test(String(s || ''));
     const vSources = videoParsed.sources || [];
     const sSources = subParsed.sources || [];
-    const sourceMatch = vSources.length > 0 && sSources.length > 0 && vSources.some(s => sSources.includes(s));
+    const exactSourceMatch = vSources.length > 0 && sSources.length > 0 && vSources.some(s => sSources.includes(s));
+    const webFamilyMatch = vSources.some(isWebSrc) && sSources.some(isWebSrc);
+    const sourceMatch = exactSourceMatch || webFamilyMatch;
 
     const normCodec = (c) => {
         if (!c) return '';
@@ -1269,7 +1302,10 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
         const ungroupedBonus = !item.subParsed.group ? 40 : 0;
         const cutDelta = scoreCutCompatibility(videoFilename, item.name);
         const hiDelta = /\bnon[-_.\s]?hi\b/i.test(item.name) ? 15 : (/\bhi\b/i.test(item.name) ? -15 : 0);
-        const rank = item.tier * 100 + ungroupedBonus + sim + dl + cutDelta + hiDelta;
+        const vSrcs = videoParsed?.sources || [];
+        const sSrcs = item.subParsed?.sources || [];
+        const exactSrcBonus = (vSrcs.length > 0 && sSrcs.length > 0 && vSrcs.some(s => sSrcs.includes(s))) ? 15 : 0;
+        const rank = item.tier * 100 + ungroupedBonus + sim + dl + cutDelta + hiDelta + exactSrcBonus;
         if (rank > bestRank) {
             bestRank = rank;
             bestEntry = item.entry;
@@ -1283,8 +1319,9 @@ function pickSourceFallbackCandidate(engEntries, videoParsed, contentType, video
  */
 
 let activeMkvWarm = null; // { key, abortController, promise }
-const mkvWarmMissCache = new Map(); // refKey -> timestamp (avoid re-probing PGS-only/missing files)
-const MKV_MISS_TTL_MS = 15 * 60 * 1000;
+const mkvWarmMissCache = new Map(); // refKey -> { ts, ttlMs }
+const MKV_NOT_FOUND_TTL_MS = 15 * 1000;
+const MKV_NO_TRACK_TTL_MS = 15 * 60 * 1000;
 
 function normMkvRefKey(videoFilename) {
     if (!isRealFilename(videoFilename)) return null;
@@ -1391,8 +1428,8 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
     if (activeMkvWarm && activeMkvWarm.key === refKey) {
         return activeMkvWarm.promise;
     }
-    const missedAt = mkvWarmMissCache.get(refKey);
-    if (missedAt && Date.now() - missedAt < MKV_MISS_TTL_MS) {
+    const missed = mkvWarmMissCache.get(refKey);
+    if (missed && Date.now() - missed.ts < missed.ttlMs) {
         return null;
     }
 
@@ -1421,7 +1458,7 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
         try {
             if (!job.torboxApiKey && !job.isOwner) return null;
             // Brief yield so the video player fills its initial startup buffer without delaying TorBox/AI sync
-            await new Promise((r) => setTimeout(r, job.torboxApiKey ? 600 : 1200));
+            await new Promise((r) => setTimeout(r, job.torboxApiKey ? 150 : 350));
             if (abortController.signal.aborted) return null;
             const ex = require('./embeddedExtractor');
             let f = null;
@@ -1435,39 +1472,48 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
             }
             if (abortController.signal.aborted) return null;
             if (!f || f.score < 700) {
-                mkvWarmMissCache.set(refKey, Date.now());
+                mkvWarmMissCache.set(refKey, { ts: Date.now(), ttlMs: MKV_NOT_FOUND_TTL_MS });
                 return null;
             }
             // Always run lightweight (<1MB) ffprobe header check first so we learn exact videoFps & duration
             const probe = await ex.probeEmbeddedSubtitleTracks(f.url, authHeader);
             if (abortController.signal.aborted) return null;
-            const track = probe.bestEnglish || probe.bestArabic || (probe.textStreams && probe.textStreams[0]);
+            const candidateTracks = (probe.syncTracks && probe.syncTracks.length > 0)
+                ? probe.syncTracks.slice(0, 3)
+                : [probe.bestEnglish || probe.bestArabic || (probe.textStreams && probe.textStreams[0])].filter(Boolean);
             const skipHeavyScan = job.hasDiscTextRef && Number(f.size) > 14 * 1024 * 1024 * 1024;
-            if (!track || skipHeavyScan) {
+            if (candidateTracks.length === 0 || skipHeavyScan) {
                 const rescaled = await tryRescaleTextRefToVideoFps(refKey, probe, job, f.name, imdbId, season, episode);
                 if (rescaled) return rescaled;
-                mkvWarmMissCache.set(refKey, Date.now());
-                log('debug', `[refSync] ${!track ? 'no text sub track' : 'skipped heavy Remux scan'} in ${f.name} (fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'}, dur=${probe.durationSec ? probe.durationSec.toFixed(0) : '?'}s)`);
+                mkvWarmMissCache.set(refKey, { ts: Date.now(), ttlMs: MKV_NO_TRACK_TTL_MS });
+                log('info', `[refSync] ${candidateTracks.length === 0 ? 'no text sub track' : 'skipped heavy Remux scan'} in ${f.name} (fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'}, dur=${probe.durationSec ? probe.durationSec.toFixed(0) : '?'}s)`);
                 return null;
             }
-            const srt = await ex.extractSparseTrackAsSrt(f.url, authHeader, track.index, probe.durationSec, {
-                maxCuesPerWindow: 6,
-                maxSpanSec: 18,
-                windowTimeoutMs: 3500,
-                signal: abortController.signal
-            });
-            if (abortController.signal.aborted) return null;
-            const ivs = extractCueIntervals(srt, 'srt');
-            if (ivs.length >= 12) {
-                await saveReferenceStarts(refKey, ivs, track.lang || 'und', f.name);
-                if (imdbId) recordRecentTitleRef(imdbId, season, episode, { refKey, refUrl: null });
-                log('info', `[refSync] warmed sparse MKV reference ${refKey} (${ivs.length} cues in ${Date.now() - t0}ms from ${f.name}, fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'})`);
-                return ivs;
+            let lastCueCount = 0;
+            for (const track of candidateTracks) {
+                if (abortController.signal.aborted) return null;
+                const srt = await ex.extractSparseTrackAsSrt(f.url, authHeader, track.index, probe.durationSec, {
+                    maxCuesPerWindow: 6,
+                    maxSpanSec: 20,
+                    windowTimeoutMs: 5000,
+                    signal: abortController.signal
+                });
+                if (abortController.signal.aborted) return null;
+                const ivs = extractCueIntervals(srt, 'srt');
+                lastCueCount = ivs.length;
+                if (ivs.length >= 12) {
+                    await saveReferenceStarts(refKey, ivs, track.lang || 'und', f.name);
+                    if (imdbId) recordRecentTitleRef(imdbId, season, episode, { refKey, refUrl: null });
+                    log('info', `[refSync] warmed sparse MKV reference ${refKey} (${ivs.length} cues in ${Date.now() - t0}ms from ${f.name}, track=${track.lang || 'und'}#${track.index}, fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'})`);
+                    return ivs;
+                }
             }
-            mkvWarmMissCache.set(refKey, Date.now());
+            mkvWarmMissCache.set(refKey, { ts: Date.now(), ttlMs: MKV_NO_TRACK_TTL_MS });
+            log('info', `[refSync] sparse MKV warm yielded ${lastCueCount} cues (<12) for ${refKey}`);
             return null;
         } catch (err) {
-            log('debug', `[refSync] sparse MKV warm failed for ${refKey}: ${err.message}`);
+            const safeMsg = String(err && err.message ? err.message : err).replace(/token=[^&\s]+/gi, 'token=***');
+            log('info', `[refSync] sparse MKV warm failed for ${refKey}: ${safeMsg}`);
             return null;
         } finally {
             if (activeMkvWarm === job) activeMkvWarm = null;
@@ -1518,7 +1564,8 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
                 refName: cachedMkv.sourceName,
                 exactOsIds,
                 hasCachedStarts: true,
-                fromHash: false
+                fromHash: false,
+                fromMkv: true
             };
         }
         if (cachedMkv && cachedMkv.starts && cachedMkv.starts.length >= 12) {
@@ -1580,17 +1627,31 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
         return exactOsIds.size > 0 ? { refKey: null, refUrl: null, exactOsIds, hasCachedStarts: false, fromHash: true } : null;
     }
 
+    const canWarmMkv = Boolean(mkvKey && !hasCachedSparseMkv && !skipWebdavWarm && (torboxApiKey || isOwner));
+    const triggerMkvWarm = (extraOpts = {}) => {
+        if (!canWarmMkv) return;
+        const isBluRayDisc = /bluray|remux/i.test(sourceTag || '');
+        warmWebdavMkvReference(mkvKey, videoFilename, imdbId, season, episode, {
+            hasDiscTextRef: isBluRayDisc,
+            torboxApiKey,
+            isOwner,
+            ...extraOpts
+        });
+    };
+
     const relKey = sig ? `rel:${imdbId}:${season || 0}:${episode || 0}:${sig}` : '';
     if (relKey) {
         const cachedRel = await getReferenceStarts(relKey);
         if (cachedRel) {
+            triggerMkvWarm({ textRefKey: relKey });
             return {
                 refKey: relKey,
                 refUrl: null,
                 refName: cachedRel.sourceName || sig,
                 exactOsIds,
                 hasCachedStarts: true,
-                fromHash: false
+                fromHash: false,
+                fromMkv: hasCachedSparseMkv
             };
         }
     }
@@ -1599,13 +1660,15 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
     if (!relKey && srcKey) {
         const cachedSrc = await getReferenceStarts(srcKey);
         if (cachedSrc) {
+            triggerMkvWarm({ textRefKey: srcKey });
             return {
                 refKey: srcKey,
                 refUrl: null,
                 refName: cachedSrc.sourceName || sourceTag,
                 exactOsIds,
                 hasCachedStarts: true,
-                fromHash: false
+                fromHash: false,
+                fromMkv: hasCachedSparseMkv
             };
         }
     }
@@ -1617,10 +1680,8 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
 
     const engEntries = await fetchOsJson(searchPath);
     if (engEntries.length === 0) {
-        if (mkvKey && !hasCachedSparseMkv && !skipWebdavWarm) {
-            warmWebdavMkvReference(mkvKey, videoFilename, imdbId, season, episode, { torboxApiKey, isOwner });
-        }
-        return hasCachedSparseMkv && mkvKey ? { refKey: mkvKey, refUrl: null, exactOsIds, hasCachedStarts: true, fromHash: false } : null;
+        triggerMkvWarm();
+        return hasCachedSparseMkv && mkvKey ? { refKey: mkvKey, refUrl: null, exactOsIds, hasCachedStarts: true, fromHash: false, fromMkv: true } : null;
     }
 
     if (relKey) {
@@ -1647,25 +1708,20 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
         if (bestEntry) {
             const fmt = (bestEntry.SubFormat || 'srt').toLowerCase();
             const bestUrl = buildOsDirectUrl(bestEntry.SubDownloadLink, fmt);
-            if (bestRank < 300 && mkvKey && !hasCachedSparseMkv && !skipWebdavWarm) {
-                const isBluRayDisc = /bluray|remux/i.test(sourceTag || '');
-                warmWebdavMkvReference(mkvKey, videoFilename, imdbId, season, episode, {
-                    hasDiscTextRef: isBluRayDisc,
-                    torboxApiKey,
-                    isOwner,
-                    textRefKey: relKey,
-                    textRefUrl: bestUrl,
-                    textRefFps: parseFloat(bestEntry.MovieFPS) || 0,
-                    engEntries
-                });
-            }
+            triggerMkvWarm({
+                textRefKey: relKey,
+                textRefUrl: bestUrl,
+                textRefFps: parseFloat(bestEntry.MovieFPS) || 0,
+                engEntries
+            });
             return {
                 refKey: relKey,
                 refUrl: bestUrl,
                 refName: bestEntry.SubFileName || bestEntry.MovieReleaseName || sig,
                 exactOsIds,
                 hasCachedStarts: false,
-                fromHash: false
+                fromHash: false,
+                fromMkv: hasCachedSparseMkv
             };
         }
     }
@@ -1682,7 +1738,8 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
                 refName: cachedSrc.sourceName || sourceTag,
                 exactOsIds,
                 hasCachedStarts: true,
-                fromHash: false
+                fromHash: false,
+                fromMkv: hasCachedSparseMkv
             };
         } else {
             const bestSrc = pickSourceFallbackCandidate(engEntries, videoParsed, contentType, videoFilename);
@@ -1695,32 +1752,27 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
                     refName: bestSrc.SubFileName || bestSrc.MovieReleaseName || sourceTag,
                     exactOsIds,
                     hasCachedStarts: false,
-                    fromHash: false
+                    fromHash: false,
+                    fromMkv: hasCachedSparseMkv
                 };
             }
         }
     }
 
     // Warm ultra-light MKV header/sparse ground-truth in background (with textRef metadata for 25<->23.976 FPS rescaling!)
-    if (mkvKey && !hasCachedSparseMkv && !skipWebdavWarm) {
-        const isBluRayDisc = /bluray|remux/i.test(sourceTag || '');
-        warmWebdavMkvReference(mkvKey, videoFilename, imdbId, season, episode, {
-            hasDiscTextRef: isBluRayDisc,
-            torboxApiKey,
-            isOwner,
-            textRefKey: fallbackResult ? fallbackResult.refKey : null,
-            textRefUrl: fallbackResult ? fallbackResult.refUrl : null,
-            textRefFps: fallbackRefFps,
-            engEntries
-        });
-    }
+    triggerMkvWarm({
+        textRefKey: fallbackResult ? fallbackResult.refKey : null,
+        textRefUrl: fallbackResult ? fallbackResult.refUrl : null,
+        textRefFps: fallbackRefFps,
+        engEntries
+    });
 
     if (fallbackResult) {
         return fallbackResult;
     }
 
     if (hasCachedSparseMkv && mkvKey) {
-        return { refKey: mkvKey, refUrl: null, exactOsIds, hasCachedStarts: true, fromHash: false };
+        return { refKey: mkvKey, refUrl: null, exactOsIds, hasCachedStarts: true, fromHash: false, fromMkv: true };
     }
     return exactOsIds.size > 0 ? { refKey: null, refUrl: null, exactOsIds, hasCachedStarts: false, fromHash: true } : null;
 }
