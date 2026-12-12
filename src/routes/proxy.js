@@ -1047,7 +1047,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v25:${digest}`;
+    return `sync:v26:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1192,7 +1192,7 @@ router.get('/sync-proxy', async (req, res) => {
                         pendingMkvPromise = waitForMkvRef(mkvKey, 8500);
                     }
                 } else {
-                    const mkvStarts = await waitForMkvRef(mkvKey, 6500);
+                    const mkvStarts = await waitForMkvRef(mkvKey, 8500);
                     if (mkvStarts && mkvStarts.length >= 12) {
                         effectiveRefKey = mkvKey;
                         preResolvedMkvStarts = mkvStarts;
@@ -1569,6 +1569,16 @@ router.get('/sync-proxy', async (req, res) => {
             }
         } else if (primaryFailed) {
             throw subContentRaw.__fetchErr;
+        }
+
+        const sameSourceFamily = (a, b) => {
+            const blurayRe = /\b(?:blu-?ray|bd-?rip|br-?rip|remux)\b/i;
+            const webRe = /\b(?:web-?dl|web-?rip|amzn|nf|dsnp|atvp|hmax|max)\b/i;
+            return (blurayRe.test(a) && blurayRe.test(b)) || (webRe.test(a) && webRe.test(b));
+        };
+        if (aligned && effectiveRefKey.startsWith('xsrc:') && aligned.mode === 'piecewise' && (aligned.anchorsCount || 0) >= 4 && activeSubfile && vidfile && sameSourceFamily(activeSubfile, vidfile)) {
+            log('info', `[sync-proxy] skipped cross-source piecewise warp (${aligned.anchorsCount} segs) on same-source sub (${activeSubfile})`);
+            aligned = null;
         }
 
         if (aligned) {

@@ -455,16 +455,19 @@ async function probeEmbeddedSubtitleTracks(fileUrl, authHeader) {
     const videoFps = videoStream ? (parseFrameRate(videoStream.avg_frame_rate) || parseFrameRate(videoStream.r_frame_rate)) : 0;
     const streams = allStreams.filter(st => st.codec_type === 'subtitle');
 
-    const textStreams = streams.map(st => {
+    const allSubStreams = streams.map((st, ord) => {
         const codec = String(st.codec_name || '').toLowerCase();
         const lang = String((st.tags && (st.tags.language || st.tags.LANGUAGE)) || 'und').toLowerCase();
         const title = String((st.tags && (st.tags.title || st.tags.TITLE)) || '');
         const disp = st.disposition || {};
         const isForced = Boolean(disp.forced) || /\bforced\b/i.test(title);
         const isSdh = Boolean(disp.hearing_impaired) || /\b(sdh|cc|hi)\b/i.test(title);
-        const isText = TEXT_SUB_CODECS.has(codec) || (!BITMAP_SUB_CODECS.has(codec) && /text|srt|sub|vtt|ass|ssa/i.test(codec));
-        return { index: st.index, codec, lang, title, isForced, isSdh, isText };
-    }).filter(s => s.isText);
+        const isBitmap = BITMAP_SUB_CODECS.has(codec) || /^(?:hdmv_pgs_subtitle|pgssub|dvd_subtitle|vobsub)$/i.test(codec);
+        const isText = !isBitmap && (TEXT_SUB_CODECS.has(codec) || /text|srt|sub|vtt|ass|ssa/i.test(codec));
+        return { index: st.index, ord, codec, lang, title, isForced, isSdh, isText, isBitmap };
+    });
+    const textStreams = allSubStreams.filter(s => s.isText);
+    const bitmapStreams = allSubStreams.filter(s => s.isBitmap);
 
     const scoreTrack = (t, targetLang) => {
         let s = 0;
@@ -506,10 +509,27 @@ async function probeEmbeddedSubtitleTracks(fileUrl, authHeader) {
     };
     const syncTracks = textStreams.slice().sort((a, b) => syncScore(b) - syncScore(a));
 
+    const bitmapSyncScore = (t) => {
+        let s = t.isForced ? 0 : 1000;
+        if (!t.isSdh) s += 120;
+        if (/^(?:eng|en|ara|ar)$/i.test(t.lang) || /\b(eng|arab)\b/i.test(t.title)) s += 100;
+        else if (/^(?:spa|es|fre|fra|fr|ger|deu|de|ita|it|por|pt|dut|nld|nl)$/i.test(t.lang)) s += 60;
+        else if (t.lang === 'und' || !t.lang) s += 40;
+        else s += 20;
+        if (/pgs/i.test(t.codec)) s += 10;
+        return s;
+    };
+    const bitmapSyncTracks = bitmapStreams.slice().sort((a, b) => {
+        const diff = bitmapSyncScore(b) - bitmapSyncScore(a);
+        return diff !== 0 ? diff : (a.ord - b.ord);
+    });
+
     return {
         allCount: streams.length,
         textStreams,
+        bitmapStreams,
         syncTracks,
+        bitmapSyncTracks,
         bestArabic: pickBest('ara'),
         bestEnglish: pickBest('eng'),
         durationSec,
@@ -629,6 +649,125 @@ async function extractSparseTrackAsSrt(fileUrl, authHeader, streamIndex, duratio
     }
 
     return normalizeSubtitleText(chunks.join('\n\n'));
+}
+
+/**
+ * Sample bitmap subtitle (PGS / VobSub) packet timestamps from one seek window (zero OCR).
+ */
+function sampleBitmapWindow(fileUrl, authHeader, streamIndex, codec, startSec, opts = {}) {
+    const spanSec = Math.max(15, Math.min(40, Math.floor(opts.spanSec || 30)));
+    const timeoutMs = opts.timeoutMs || 6500;
+    const signal = opts.signal || null;
+    const isPgs = /pgs/i.test(String(codec || ''));
+    const minSize = isPgs ? 100 : 32;
+
+    return new Promise((resolve) => {
+        if (signal && signal.aborted) return resolve([]);
+        const args = ['-v', 'error', '-probesize', '2000000', '-analyzeduration', '1000000'];
+        const hdr = buildFfmpegHeaders(authHeader);
+        if (hdr) args.push('-headers', hdr);
+        args.push(
+            '-read_intervals', `${Math.max(0, Math.floor(startSec))}%+${spanSec}`,
+            '-select_streams', String(streamIndex),
+            '-show_entries', 'packet=pts_time,duration_time,size',
+            '-of', 'json',
+            fileUrl
+        );
+
+        let done = false;
+        let cp = null;
+        const finish = (out) => {
+            if (done) return;
+            done = true;
+            if (signal) signal.removeEventListener('abort', onAbort);
+            resolve(out);
+        };
+        const onAbort = () => {
+            try { if (cp) cp.kill('SIGKILL'); } catch (_) {}
+            finish([]);
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+        cp = execFile('ffprobe', args, { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 }, (err, stdout) => {
+            if (done) return;
+            if (err && !stdout) return finish([]);
+            try {
+                const parsed = JSON.parse(stdout || '{}');
+                const rawPkts = Array.isArray(parsed.packets) ? parsed.packets : [];
+                const pkts = rawPkts
+                    .map(p => ({
+                        ms: Math.round(parseFloat(p.pts_time) * 1000),
+                        durMs: Math.round((parseFloat(p.duration_time) || 0) * 1000),
+                        sz: parseInt(p.size, 10) || 0
+                    }))
+                    .filter(p => Number.isFinite(p.ms) && p.ms >= 0);
+
+                const ivs = [];
+                let lastStart = -1000;
+                for (let i = 0; i < pkts.length; i++) {
+                    if (pkts[i].sz <= minSize) continue;
+                    const start = pkts[i].ms;
+                    if (start - lastStart < 300) continue;
+                    let end = start + 2000;
+                    if (isPgs) {
+                        const next = pkts[i + 1];
+                        if (next && next.ms > start && next.ms - start <= 8000) end = next.ms;
+                    } else if (pkts[i].durMs >= 100 && pkts[i].durMs <= 10000) {
+                        end = start + pkts[i].durMs;
+                    }
+                    ivs.push([start, end]);
+                    lastStart = start;
+                }
+                finish(ivs);
+            } catch (_) {
+                finish([]);
+            }
+        });
+    });
+}
+
+/**
+ * Lightweight sparse MKV bitmap (PGS / VobSub) timestamp sampler using ffprobe packet timestamps.
+ */
+async function extractSparseBitmapTrackIntervals(fileUrl, authHeader, track, durationSec, opts = {}) {
+    if (!track || !Number.isInteger(track.index)) return [];
+    const dur = Number(durationSec) || 0;
+    const signal = opts.signal || null;
+    if (dur < 120) {
+        return sampleBitmapWindow(fileUrl, authHeader, track.index, track.codec, 0, {
+            spanSec: 120, timeoutMs: 9000, signal
+        });
+    }
+
+    const collectWindows = async (fracs, timeoutMs) => {
+        const batches = await Promise.all(fracs.map((frac) => {
+            if (signal && signal.aborted) return [];
+            const startS = Math.max(15, Math.min(Math.floor(dur - 45), Math.floor(dur * frac)));
+            return sampleBitmapWindow(fileUrl, authHeader, track.index, track.codec, startS, {
+                spanSec: opts.spanSec || 30, timeoutMs, signal
+            }).catch(() => []);
+        }));
+        return batches.flat();
+    };
+
+    const dedupeSort = (arr) => {
+        const sorted = arr.slice().sort((a, b) => a[0] - b[0]);
+        const out = [];
+        let lastStart = -1000;
+        for (const iv of sorted) {
+            if (!Array.isArray(iv) || iv[0] - lastStart < 250) continue;
+            out.push(iv);
+            lastStart = iv[0];
+        }
+        return out;
+    };
+
+    let merged = dedupeSort(await collectWindows([0.08, 0.28, 0.50, 0.72, 0.90], opts.windowTimeoutMs || 6500));
+    if (merged.length < 16 && !(signal && signal.aborted)) {
+        const extra = await collectWindows([0.18, 0.61, 0.81], 5500);
+        merged = dedupeSort([...merged, ...extra]);
+    }
+    return merged;
 }
 
 async function extractTrackAsSrt(fileUrl, authHeader, streamIndex) {
@@ -832,6 +971,6 @@ module.exports = {
     saveCustomSubtitle, getCustomSubtitles, getCustomSubtitleById,
     getCustomSubtitleByEpisodeLang, deleteCustomSubtitle, listRecentCustomSubtitles,
     isEmbeddedExtractionConfigured, findWebdavFileByFilename, getWebdavConfig, propfindDir,
-    probeEmbeddedSubtitleTracks, extractTrackAsSrt, extractSparseTrackAsSrt,
+    probeEmbeddedSubtitleTracks, extractTrackAsSrt, extractSparseTrackAsSrt, extractSparseBitmapTrackIntervals,
     triggerEmbeddedExtraction, getExtractionJob, getExtractionStatusSummary
 };
