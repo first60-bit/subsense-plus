@@ -1695,11 +1695,15 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
     }
 
     if (relKey) {
+        const engDurs = engEntries.map(e => parseLastTsSec(e.SubLastTS)).filter(s => s >= 120);
+        const engMedDur = engDurs.length >= 3 ? median(engDurs) : 0;
         let bestEntry = null;
         let bestRank = 0;
         for (const entry of engEntries) {
             const fmt = (entry.SubFormat || '').toLowerCase();
             if (fmt !== 'srt' && fmt !== 'vtt') continue;
+            const entryLast = parseLastTsSec(entry.SubLastTS);
+            if (engMedDur >= 300 && entryLast >= 60 && entryLast < engMedDur * 0.80) continue;
             const name = entry.MovieReleaseName || entry.SubFileName || '';
             if (!name) continue;
             const subParsed = adaptForMatcher(name);

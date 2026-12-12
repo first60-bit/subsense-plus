@@ -72,6 +72,7 @@ function fixArabicLine(line, hasBidiCorruption = false, fileUsesArabicQmark = fa
         .replace(/\{\\i0\}/gi, '</i>')
         .replace(/\{\\[^}\n]{1,80}\}/g, '')
         .replace(BIDI_MARKS_RE, '')
+        .replace(/[\uFB50-\uFDFF\uFE70-\uFEFF]/g, (ch) => ch.normalize('NFKC'))
         .trim();
     if (!cleaned) return '';
 

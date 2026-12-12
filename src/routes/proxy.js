@@ -1047,7 +1047,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v23:${digest}`;
+    return `sync:v24:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1260,8 +1260,10 @@ router.get('/sync-proxy', async (req, res) => {
             if (translate !== 'ara' && !keepSdh && (fmt === 'srt' || fmt === 'vtt')) {
                 txt = cleanHumanSdh(txt, fmt);
             }
-            const cueCount = (fmt === 'srt' || fmt === 'vtt') ? extractCueIntervals(txt, fmt).length : 100;
-            return { content: txt, format: fmt, cueCount };
+            const ivs = (fmt === 'srt' || fmt === 'vtt') ? extractCueIntervals(txt, fmt) : [];
+            const cueCount = (fmt === 'srt' || fmt === 'vtt') ? ivs.length : 100;
+            const lastCueMs = ivs.length > 0 ? ivs[ivs.length - 1][0] : 0;
+            return { content: txt, format: fmt, cueCount, lastCueMs };
         };
 
         const primaryFailed = Boolean(subContentRaw && subContentRaw.__fetchErr);
@@ -1463,10 +1465,26 @@ router.get('/sync-proxy', async (req, res) => {
             return aligned;
         };
 
-        const isGoodAlignment = (al, refList) => {
+        const getRefLastMs = (refList) => {
+            if (!Array.isArray(refList) || refList.length === 0) return 0;
+            const last = refList[refList.length - 1];
+            return Array.isArray(last) ? (last[0] || 0) : (Number(last) || 0);
+        };
+        const getCoverageRatio = (al, refList, candPrep) => {
+            const refLastMs = getRefLastMs(refList);
+            if (!al || !candPrep || !candPrep.lastCueMs || refLastMs < 600000) return 1.0;
+            const alignedLastMs = (al.mode === 'piecewise' && typeof al.mapFn === 'function')
+                ? al.mapFn(candPrep.lastCueMs)
+                : (candPrep.lastCueMs * (al.scaleFactor || 1) + (al.offsetMs || 0));
+            return alignedLastMs / refLastMs;
+        };
+        const isGoodAlignment = (al, refList, candPrep) => {
             if (!al) return false;
             if (refList && refList.length < 60) return al.matched >= 12 && (al.inlierRatio || 0) >= 0.62;
-            return al.matched >= 15 && (al.inlierRatio || 0) >= 0.45;
+            if (al.matched < 15 || (al.inlierRatio || 0) < 0.45) return false;
+            if (candPrep && refList && refList.length >= 200 && candPrep.cueCount < 60) return false;
+            if (getCoverageRatio(al, refList, candPrep) < 0.72) return false;
+            return true;
         };
         const activeRefStarts = noSync ? null : resolvedRefStarts;
         const primaryTooShort = Boolean(primaryPrep && primaryPrep.cueCount < 10);
@@ -1474,7 +1492,7 @@ router.get('/sync-proxy', async (req, res) => {
             ? await alignCandidate(subContent, format, activeRefStarts, effectiveRefKey)
             : null;
 
-        if (autoFallbacks.length > 0 && (primaryFailed || primaryTooShort || (activeRefStarts && activeRefStarts.length >= 12 && !isGoodAlignment(aligned, activeRefStarts)))) {
+        if (autoFallbacks.length > 0 && (primaryFailed || primaryTooShort || (activeRefStarts && activeRefStarts.length >= 12 && !isGoodAlignment(aligned, activeRefStarts, primaryPrep)))) {
             if (primaryFailed && /internal proxy 404/i.test(String(subContentRaw.__fetchErr.message || ''))) {
                 recordDeadSubtitleUrl(normalizedUrl).catch(() => {});
             }
@@ -1495,7 +1513,7 @@ router.get('/sync-proxy', async (req, res) => {
 
                     if (activeRefStarts && activeRefStarts.length >= 12) {
                         const fbAligned = await alignCandidate(fbPrep.content, fbPrep.format, activeRefStarts, effectiveRefKey);
-                        if (isGoodAlignment(fbAligned, activeRefStarts)) {
+                        if (isGoodAlignment(fbAligned, activeRefStarts, fbPrep)) {
                             subContent = fbPrep.content;
                             format = fbPrep.format;
                             aligned = fbAligned;
@@ -1505,8 +1523,13 @@ router.get('/sync-proxy', async (req, res) => {
                             log('info', `[sync-proxy] AUTO silent fallback -> candidate #${i + 2} (${fb.subfile || fbNorm.slice(-40)})`);
                             break;
                         }
-                        if (fbAligned && (!bestFallback || (fbAligned.inlierRatio || 0) > (bestFallback.aligned.inlierRatio || 0))) {
-                            bestFallback = { prep: fbPrep, aligned: fbAligned, subfile: fb.subfile, idx: i + 2, norm: fbNorm };
+                        if (fbAligned) {
+                            const fbCov = Math.min(1, getCoverageRatio(fbAligned, activeRefStarts, fbPrep));
+                            const fbScore = (fbAligned.inlierRatio || 0) * fbCov;
+                            const bestScore = bestFallback ? (bestFallback.aligned.inlierRatio || 0) * bestFallback.cov : -1;
+                            if (fbScore > bestScore) {
+                                bestFallback = { prep: fbPrep, aligned: fbAligned, cov: fbCov, score: fbScore, subfile: fb.subfile, idx: i + 2, norm: fbNorm };
+                            }
                         }
                     } else {
                         subContent = fbPrep.content;
@@ -1522,7 +1545,9 @@ router.get('/sync-proxy', async (req, res) => {
                 }
             }
 
-            if (!wonFallback && bestFallback && (bestFallback.aligned.inlierRatio || 0) >= ((aligned && aligned.inlierRatio) || 0) + 0.15) {
+            const priCov = Math.min(1, getCoverageRatio(aligned, activeRefStarts, primaryPrep));
+            const priScore = ((aligned && aligned.inlierRatio) || 0) * priCov;
+            if (!wonFallback && bestFallback && (bestFallback.score >= priScore + 0.15 || (priCov < 0.72 && bestFallback.cov >= 0.72))) {
                 subContent = bestFallback.prep.content;
                 format = bestFallback.prep.format;
                 aligned = bestFallback.aligned;
