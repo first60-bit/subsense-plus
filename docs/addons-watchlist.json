@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-12T11:22:34.187Z",
+  "notes": "SubHero (https://subhero.onrender.com/manifest.json) returned HTTP 404 at setup time and can be added once online again.",
+  "addons": [
+    {
+      "id": "subtitle-sync",
+      "name": "Subtitle Sync",
+      "category": "sync",
+      "directory_url": "https://stremio-addons.net/addons/subtitle-sync",
+      "manifest_url": "https://subtitlesync.stream/manifest.json",
+      "github_repo": "AleksaB98/subtitle-sync",
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "2.26.8",
+        "manifest_description_hash": "eebec6e61304",
+        "manifest_description_preview": "Subtitle Sync finds subtitles in your language and times them to the exact file you are playing. It works in Stremio, Nuvio and other apps that load Stremio addons. Subtitles come ",
+        "github_latest_tag": null,
+        "github_latest_sha": "cfd24bf",
+        "github_last_commit_at": "2026-12-11T22:32:05Z"
+      }
+    },
+    {
+      "id": "ultimate-smart-subs",
+      "name": "Ultimate Smart Subs (USS)",
+      "category": "sync",
+      "directory_url": "https://stremio-addons.net/addons/ultimate-smart-subs",
+      "manifest_url": "https://uss.ezerche.com/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "2.18.73",
+        "manifest_description_hash": "2f71c161da4f",
+        "manifest_description_preview": "Smart Stremio subtitles that fit your video and your language. Find and sync matching tracks, add bilingual subtitles, or use optional AI translation and second-pass review. Free s",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    },
+    {
+      "id": "streamio-auto-subs",
+      "name": "Auto-Subs",
+      "category": "translation",
+      "directory_url": "https://stremio-addons.net/addons/streamio-auto-subs",
+      "manifest_url": "https://streamio.auto-subs.com/1d33f2ea06c94470074ceb8b/manifest.json",
+      "github_repo": "Auto-Subs-For-Stremio/Stremio-Addon",
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "4.0.1",
+        "manifest_description_hash": "7432a256678f",
+        "manifest_description_preview": "Stremio Subtitles Addon: AI translation of any movie or series into 30+ languages, timing untouched, no ads in subtitles. Works on Stremio, Kodi and Nuvio.",
+        "github_latest_tag": "v3.2.1",
+        "github_latest_sha": "b21d331",
+        "github_last_commit_at": "2026-10-19T22:22:27Z"
+      }
+    },
+    {
+      "id": "subtranslate",
+      "name": "SubTranslate",
+      "category": "translation",
+      "directory_url": "https://stremio-addons.net/addons/subtranslate",
+      "manifest_url": "https://subtranslate.org/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "0.2.10",
+        "manifest_description_hash": "274b09d082e9",
+        "manifest_description_preview": "AI-translated synchronized subtitles, delivered as TV-compatible language tracks",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    },
+    {
+      "id": "anysubs",
+      "name": "AnySubs",
+      "category": "dual",
+      "directory_url": "https://stremio-addons.net/addons/anysubs",
+      "manifest_url": "https://www.anysubs.store/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "2.5.0",
+        "manifest_description_hash": "e559a93cdbf0",
+        "manifest_description_preview": "Stuck without subtitles? Translate with AI. Dual subtitles for Stremio. Subscription required: a paid plan unlocks native (real, human-made) subtitles plus AI translation into 66 l",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    },
+    {
+      "id": "subsyncer",
+      "name": "SubSyncer",
+      "category": "sync",
+      "directory_url": "https://stremio-addons.net/addons/subsyncer",
+      "manifest_url": "https://subsyncer.wixct.cc/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "1.7.99",
+        "manifest_description_hash": "f32895fc554a",
+        "manifest_description_preview": "Ranks, verifies and repairs subtitles so the best match for the release you are playing is first.",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    },
+    {
+      "id": "popcorn-subs",
+      "name": "Popcorn Subs (Subtitles: Extended)",
+      "category": "aggregator",
+      "directory_url": "https://stremio-addons.net/addons/popcorn-subs",
+      "manifest_url": "https://popcorn-notes.lsoares.workers.dev/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "0.28.7",
+        "manifest_description_hash": "8bfc11cf81b4",
+        "manifest_description_preview": "Aggregates 23 sources • Match for release first • Notes including facts, trivia, cast, songs, scares, recaps, stingers (spoiler-free; in the quiet moments).",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    },
+    {
+      "id": "dual-subs",
+      "name": "Dual Subs",
+      "category": "dual",
+      "directory_url": "https://stremio-addons.net/addons/dual-subs",
+      "manifest_url": "https://dualsubs.vagames.net/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "1.7.0",
+        "manifest_description_hash": "4f241d021170",
+        "manifest_description_preview": "Two subtitles at once, always in sync: the language you are learning on top, yours below. No subtitle in your language? AI+ translates it. 37 languages, desktop, Android, TV and we",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    },
+    {
+      "id": "subsense",
+      "name": "Stremio-SubSense (Upstream)",
+      "category": "upstream",
+      "directory_url": "https://stremio-addons.net/addons/subsense",
+      "manifest_url": "https://subsense.nepiraw.com/manifest.json",
+      "github_repo": "NepiRaw/Stremio-SubSense",
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "2.4.3",
+        "manifest_description_hash": "5c332f29de78",
+        "manifest_description_preview": "Subtitle aggregator that fetches subtitles in your selected languages from multiple sources including OpenSubtitles, SubDL, SubSource, AnimeTosho and more.",
+        "github_latest_tag": "v2.4.3",
+        "github_latest_sha": "806715d",
+        "github_last_commit_at": "2026-11-09T02:58:00Z"
+      }
+    },
+    {
+      "id": "wyzie-subs",
+      "name": "Wyzie Subs",
+      "category": "aggregator",
+      "directory_url": "https://stremio-addons.net/addons/wyzie-subs",
+      "manifest_url": "https://stremio.wyzie.io/manifest.json",
+      "github_repo": null,
+      "state": {
+        "last_checked_at": "2026-12-12T11:22:34.187Z",
+        "manifest_version": "1.7.5",
+        "manifest_description_hash": "2943e4bb516b",
+        "manifest_description_preview": "Subtitles from Wyzie sources, matched to your release, with cleanup options. Pro keys add more providers (including anime), dual-language subtitles, SDH removal and profanity maski",
+        "github_latest_tag": null,
+        "github_latest_sha": null,
+        "github_last_commit_at": null
+      }
+    }
+  ]
+}
