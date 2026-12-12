@@ -1047,7 +1047,7 @@ function syncCacheKey(originalUrl, fps, offset, subfile, vidfile, refkey, transl
     const digest = crypto.createHash('sha256')
         .update([originalUrl, fps || 'n', offset || '0', subfile || '', vidfile || '', refkey || '', translate || '', bi ? '1' : '0', enurl || ''].join('\0'))
         .digest('hex');
-    return `sync:v26:${digest}`;
+    return `sync:v27:${digest}`;
 }
 
 function decryptGeminiToken(gk) {
@@ -1480,7 +1480,12 @@ router.get('/sync-proxy', async (req, res) => {
         };
         const isGoodAlignment = (al, refList, candPrep) => {
             if (!al) return false;
-            if (refList && refList.length < 60) return al.matched >= 12 && (al.inlierRatio || 0) >= 0.62;
+            if (refList && refList.length < 60) {
+                const scaled = Math.abs((al.scaleFactor || 1) - 1.0) > 0.005;
+                return scaled
+                    ? (al.matched >= 16 && (al.inlierRatio || 0) >= 0.55)
+                    : (al.matched >= 12 && (al.inlierRatio || 0) >= 0.62);
+            }
             if (al.matched < 15 || (al.inlierRatio || 0) < 0.45) return false;
             if (candPrep && refList && refList.length >= 200 && candPrep.cueCount < 60) return false;
             if (getCoverageRatio(al, refList, candPrep) < 0.72) return false;

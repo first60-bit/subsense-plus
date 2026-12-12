@@ -412,7 +412,8 @@ function findGlobalAlignment(subStarts, refStarts) {
           (best.matched >= 16 && best.inlierRatio >= 0.62 && best.medianErrMs <= 95 && (best.matchedSpanRatio || 0) >= 0.50);
     const sparseScaleOk = Math.abs(best.scaleFactor - 1.0) <= 0.005
         ? (best.inlierRatio >= 0.62 && best.medianErrMs <= 220)
-        : (best.inlierRatio >= 0.75 && best.medianErrMs <= 160);
+        : ((best.inlierRatio >= 0.75 && best.medianErrMs <= 160) ||
+           (best.matched >= 16 && best.inlierRatio >= 0.55 && best.medianErrMs <= 220 && Math.abs(best.offsetMs) <= 5000 && (best.matchedSpanRatio || 0) >= 0.65));
     const acceptable = isSparseRef
         ? (best.matched >= 12 && sparseScaleOk && (best.matchedSpanRatio || 0) >= 0.40 && sparseLargeShiftOk)
         : (isSparseSub
