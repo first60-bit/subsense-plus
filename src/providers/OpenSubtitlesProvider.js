@@ -63,46 +63,28 @@ class OpenSubtitlesProvider extends BaseProvider {
             ? cinemetaEpisode(imdbId, season, episode).catch(() => null)
             : null;
 
-        let searchPath = `/search/imdbid-${numericId}`;
+        let baseSearchPath = `/search/imdbid-${numericId}`;
         if (isEpisode) {
-            searchPath = `/search/episode-${episode}/imdbid-${numericId}/season-${season}`;
+            baseSearchPath = `/search/episode-${episode}/imdbid-${numericId}/season-${season}`;
         }
-
-        // Add language filter if only 1 language requested (server-side filtering)
-        // The legacy API only supports a single sublanguageid per request
-        // For multiple languages, fetch all and filter client-side
-        if (languages && languages.length === 1) {
-            const langCode = this._toOsLangCode(languages[0]);
-            if (langCode) {
-                searchPath += `/sublanguageid-${langCode}`;
-            }
-        }
-
-        const url = `${BASE_URL}${searchPath}`;
-        log('debug', `[OpenSubtitlesProvider] Fetching: ${url}`);
 
         // Run keyless OpenSubtitles V3 (subs*.strem.io CDN, zero daily download quota) in parallel as supplement & failover
         const v3Promise = this._fetchOsV3(imdbId, season, episode, languages).catch(() => []);
 
+        // The legacy API only supports a single sublanguageid per request.
+        // Without a language filter on multi-language requests, OpenSubtitles truncates results and drops most Arabic tracks.
+        const osLangCodes = Array.isArray(languages)
+            ? [...new Set(languages.map((l) => this._toOsLangCode(l)).filter(Boolean))]
+            : [];
+
         let data = [];
-        try {
-            await this._throttle();
-            const response = await fetch(url, {
-                headers: {
-                    'X-User-Agent': USER_AGENT,
-                    'Accept': 'application/json'
-                },
-                signal: AbortSignal.timeout(TIMEOUT),
-                redirect: 'follow'
-            });
-            if (response.ok) {
-                const parsedJson = await response.json();
-                if (Array.isArray(parsedJson)) data = parsedJson;
-            } else if (response.status !== 404) {
-                log('warn', `[OpenSubtitlesProvider] Legacy REST HTTP ${response.status}; relying on OSv3 failover`);
-            }
-        } catch (legacyErr) {
-            log('warn', `[OpenSubtitlesProvider] Legacy REST error (${legacyErr.message}); relying on OSv3 failover`);
+        if (osLangCodes.length >= 1 && osLangCodes.length <= 4) {
+            const legacyBatches = await Promise.all(
+                osLangCodes.map((code) => this._fetchLegacyPath(`${baseSearchPath}/sublanguageid-${code}`))
+            );
+            data = legacyBatches.flat();
+        } else {
+            data = await this._fetchLegacyPath(baseSearchPath);
         }
 
         const expected = expectedPromise ? await expectedPromise : null;
@@ -212,6 +194,32 @@ class OpenSubtitlesProvider extends BaseProvider {
         const v3Note = v3Added > 0 ? ` (+${v3Added} OSv3)` : '';
         log('info', `[OpenSubtitlesProvider] ${imdbId} S${season || '-'}E${episode || '-'}: ${results.length} subtitles${v3Note}${dropped}`);
         return results;
+    }
+
+    async _fetchLegacyPath(searchPath) {
+        const url = `${BASE_URL}${searchPath}`;
+        log('debug', `[OpenSubtitlesProvider] Fetching: ${url}`);
+        try {
+            await this._throttle();
+            const response = await fetch(url, {
+                headers: {
+                    'X-User-Agent': USER_AGENT,
+                    'Accept': 'application/json'
+                },
+                signal: AbortSignal.timeout(TIMEOUT),
+                redirect: 'follow'
+            });
+            if (response.ok) {
+                const parsedJson = await response.json();
+                return Array.isArray(parsedJson) ? parsedJson : [];
+            }
+            if (response.status !== 404) {
+                log('warn', `[OpenSubtitlesProvider] Legacy REST HTTP ${response.status}; relying on OSv3 failover`);
+            }
+        } catch (legacyErr) {
+            log('warn', `[OpenSubtitlesProvider] Legacy REST error (${legacyErr.message}); relying on OSv3 failover`);
+        }
+        return [];
     }
 
     async _fetchOsV3(imdbId, season, episode, _languages) {

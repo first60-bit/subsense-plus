@@ -19,12 +19,13 @@ function intEnv(name, fallback) {
 const TTL_SECONDS = intEnv('L2_TTL_DAYS', 7) * DAY_S;
 const REFRESH_AFTER_SECONDS = intEnv('L2_REFRESH_AFTER_HOURS', 24) * 60 * 60;
 
-function buildLangKey(languages) {
-    return (languages || []).slice().sort().join(',');
+function buildLangKey(languages, opts = {}) {
+    const base = (languages || []).slice().sort().join(',');
+    return opts && opts.keyed ? `${base}:k` : base;
 }
 
-async function get(imdbId, season, episode, languages) {
-    const langKey = buildLangKey(languages);
+async function get(imdbId, season, episode, languages, opts = {}) {
+    const langKey = buildLangKey(languages, opts);
     try {
         const result = await cacheDb.execute({
             sql: `SELECT subtitles, (strftime('%s','now') - updated_at) AS age_seconds
@@ -52,10 +53,10 @@ async function get(imdbId, season, episode, languages) {
  * then keep only the requested languages. Ids are positional per row, so they cannot
  * identify an entry across rows.
  */
-async function getByContent(imdbId, season, episode, languages) {
+async function getByContent(imdbId, season, episode, languages, opts = {}) {
     try {
         const result = await cacheDb.execute({
-            sql: `SELECT subtitles, (strftime('%s','now') - updated_at) AS age_seconds
+            sql: `SELECT lang_key, subtitles, (strftime('%s','now') - updated_at) AS age_seconds
                   FROM subtitle_cache
                   WHERE imdb_id = ? AND season = ? AND episode = ?
                     AND updated_at > (strftime('%s','now') - ?)
@@ -64,12 +65,19 @@ async function getByContent(imdbId, season, episode, languages) {
         });
         if (result.rows.length === 0) return null;
 
+        const wantKeyed = Boolean(opts && opts.keyed);
+        const matchingRows = result.rows.filter((row) => {
+            const isRowKeyed = String(row.lang_key || '').endsWith(':k');
+            return wantKeyed ? isRowKeyed : !isRowKeyed;
+        });
+        if (matchingRows.length === 0) return null;
+
         const wanted = (languages || []).filter(Boolean);
         const seenUrls = new Set();
         const merged = [];
         let ageSeconds = 0;
 
-        for (const row of result.rows) {
+        for (const row of matchingRows) {
             let subs;
             try { subs = JSON.parse(row.subtitles); } catch { continue; }
             if (!Array.isArray(subs)) continue;
@@ -106,9 +114,9 @@ function countsOf(subtitles, sign) {
  * Upsert an entry and return the net change in cache composition, so counters stay exact
  * when a row replaces an older one.
  */
-async function set(imdbId, season, episode, languages, subtitles) {
+async function set(imdbId, season, episode, languages, subtitles, opts = {}) {
     if (!Array.isArray(subtitles) || subtitles.length === 0) return null;
-    const langKey = buildLangKey(languages);
+    const langKey = buildLangKey(languages, opts);
     let delta = countsOf(subtitles, 1);
     try {
         const prev = await cacheDb.execute({

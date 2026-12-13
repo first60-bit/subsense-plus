@@ -135,6 +135,15 @@ async function handleSubtitlesRequest(args, parsedConfig) {
     const encryptedSubdlKey = subdlApiKey && encryptConfig ? safeEncrypt({ apiKey: subdlApiKey }) : null;
     const encryptedGeminiKey = geminiApiKey && encryptConfig ? safeEncrypt({ apiKey: geminiApiKey }) : null;
 
+    const hasProviderKeys = Boolean(apiKey || subdlApiKey);
+    const refreshKeys = {
+        subsource: apiKey,
+        subdl: subdlApiKey,
+        wyzie: wyzieApiKey,
+        encryptedSubsource: encryptedApiKey,
+        encryptedSubdl: encryptedSubdlKey
+    };
+
     const finalizeCtx = {
         parsed,
         languages,
@@ -156,7 +165,7 @@ async function handleSubtitlesRequest(args, parsedConfig) {
     if (userAgent) log('debug', `[Request] UA: ${userAgent.substring(0, 120)} stremio=${isStremioClient(userAgent)}`);
 
     const cacheKey = l1.buildKey(parsed.imdbId, parsed.season, parsed.episode, languages,
-        { keepAss: parsedConfig.keepAss, keyed: Boolean(apiKey || subdlApiKey) });
+        { keepAss: parsedConfig.keepAss, keyed: hasProviderKeys });
 
     const requestContext = {
         videoFilename: filename,
@@ -171,20 +180,20 @@ async function handleSubtitlesRequest(args, parsedConfig) {
         metrics.recordCache('l1');
         log('info', `[handler] cache-${cached.status} ${reqTag(parsed, languages)} -> ${cached.subtitles.length} subs in ${Date.now() - startedAt}ms`);
         if (cached.status === 'stale') {
-            scheduleRefresh(parsed, languages, parsedConfig, filename, apiKey, encryptedApiKey, cacheKey);
+            scheduleRefresh(parsed, languages, parsedConfig, filename, refreshKeys, cacheKey);
         }
         fireTrack(parsedConfig, parsed, languages, cached.subtitles, Date.now() - startedAt, true);
         return { subtitles: await finalizeSubtitlesResponse(cached.subtitles, finalizeCtx) };
     }
 
-    const l2Hit = await l2.getByContent(parsed.imdbId, parsed.season, parsed.episode, languages);
+    const l2Hit = await l2.getByContent(parsed.imdbId, parsed.season, parsed.episode, languages, { keyed: hasProviderKeys });
     const l2HasAllLangs = l2Hit && l2Hit.subtitles.length > 0 &&
         languages.every(reqL => l2Hit.subtitles.some(s => s.lang && sameLanguage(reqL, s.lang)));
     if (l2HasAllLangs) {
         metrics.recordCache('l2');
         l1.set(cacheKey, l2Hit.subtitles).catch(() => {});
         if (l2Hit.ageSeconds > l2.REFRESH_AFTER_SECONDS) {
-            scheduleRefresh(parsed, languages, parsedConfig, filename, apiKey, encryptedApiKey, cacheKey);
+            scheduleRefresh(parsed, languages, parsedConfig, filename, refreshKeys, cacheKey);
         }
         const returned = l1.materialize(l2Hit.subtitles, requestContext);
         log('info', `[handler] l2-hit ${reqTag(parsed, languages)} -> ${l2Hit.subtitles.length} subs (returning ${returned.length}) in ${Date.now() - startedAt}ms`);
@@ -220,12 +229,12 @@ async function handleSubtitlesRequest(args, parsedConfig) {
         const validated = await validateWyzieUrls(formatted);
 
         l1.set(cacheKey, validated).catch(() => {});
-        l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated)
+        l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated, { keyed: hasProviderKeys })
             .then((delta) => { if (delta) track.dist(delta); })
             .catch((err) => log('debug', `[handler] L2 write failed: ${err.message}`));
 
         if (Array.isArray(result.backgroundPromises) && result.backgroundPromises.length > 0) {
-            wireBackgroundPromises(result.backgroundPromises, parsed, languages, parsedConfig, cacheKey, validated);
+            wireBackgroundPromises(result.backgroundPromises, parsed, languages, parsedConfig, cacheKey, validated, hasProviderKeys);
         }
 
         const returned = l1.materialize(validated, requestContext);
@@ -264,7 +273,7 @@ function buildFormatted(rawSubtitles, languages, maxPerLang, opts = {}) {
     return { formatted: buildEntries(subtitles, opts), languageMatch };
 }
 
-function wireBackgroundPromises(promises, parsed, languages, parsedConfig, cacheKey, foregroundFormatted) {
+function wireBackgroundPromises(promises, parsed, languages, parsedConfig, cacheKey, foregroundFormatted, isKeyed = false) {
     Promise.allSettled(promises).then(async (results) => {
         const extra = [];
         for (const r of results) {
@@ -281,7 +290,7 @@ function wireBackgroundPromises(promises, parsed, languages, parsedConfig, cache
 
         const validated = await validateWyzieUrls(merged);
         await l1.set(cacheKey, validated);
-        l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated)
+        l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated, { keyed: Boolean(isKeyed) })
             .then((delta) => { if (delta) track.dist(delta); }).catch(() => {});
         log('info', `[handler] bg-warm ${reqTag(parsed, uniqueLangs(validated))} -> ${validated.length} subs (+${added})`);
     }).catch((err) => log('debug', `[handler] bg error: ${err.message}`));
@@ -291,10 +300,13 @@ function mergeFormatted(existing, extra) {
     return dedupeSubtitles([...(existing || []), ...(extra || [])].filter(s => s && s.url));
 }
 
-function scheduleRefresh(parsed, languages, parsedConfig, filename, apiKey, encryptedApiKey, cacheKey) {
-    const subdlApiKey = parsedConfig.subdlApiKey || null;
-    const wyzieApiKey = parsedConfig.wyzieApiKey || null;
-    const encryptedSubdlKey = subdlApiKey && encryptConfig ? safeEncrypt({ apiKey: subdlApiKey }) : null;
+function scheduleRefresh(parsed, languages, parsedConfig, filename, refreshKeys, cacheKey) {
+    const subsourceApiKey = (refreshKeys && refreshKeys.subsource) || null;
+    const subdlApiKey = (refreshKeys && refreshKeys.subdl) || null;
+    const wyzieApiKey = (refreshKeys && refreshKeys.wyzie) || null;
+    const encryptedSubsourceKey = (refreshKeys && refreshKeys.encryptedSubsource) || null;
+    const encryptedSubdlKey = (refreshKeys && refreshKeys.encryptedSubdl) || null;
+    const isKeyed = Boolean(subsourceApiKey || subdlApiKey);
     setImmediate(async () => {
         // One refresh per key across all workers; the rest keep serving the stale entry.
         if (!await inflight.acquire(`${cacheKey}:refresh`, 30)) return;
@@ -305,8 +317,8 @@ function scheduleRefresh(parsed, languages, parsedConfig, filename, apiKey, encr
                 episode: parsed.episode,
                 languages,
                 filename,
-                apiKeys: { subsource: apiKey, subdl: subdlApiKey, wyzie: wyzieApiKey },
-                encryptedApiKeys: { subsource: encryptedApiKey, subdl: encryptedSubdlKey }
+                apiKeys: { subsource: subsourceApiKey, subdl: subdlApiKey, wyzie: wyzieApiKey },
+                encryptedApiKeys: { subsource: encryptedSubsourceKey, subdl: encryptedSubdlKey }
             }, { dedupeKey: `${cacheKey}:refresh` });
 
             const { formatted } = buildFormatted(res.subtitles, languages, 0, { keepAss: parsedConfig.keepAss });
@@ -314,12 +326,12 @@ function scheduleRefresh(parsed, languages, parsedConfig, filename, apiKey, encr
 
             const validated = await validateWyzieUrls(formatted);
             await l1.set(cacheKey, validated);
-            l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated)
+            l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated, { keyed: isKeyed })
                 .then((delta) => { if (delta) track.dist(delta); }).catch(() => {});
             log('info', `[handler] stale-refresh ${reqTag(parsed, languages)} -> ${validated.length} subs`);
 
             if (Array.isArray(res.backgroundPromises) && res.backgroundPromises.length > 0) {
-                wireBackgroundPromises(res.backgroundPromises, parsed, languages, parsedConfig, cacheKey, validated);
+                wireBackgroundPromises(res.backgroundPromises, parsed, languages, parsedConfig, cacheKey, validated, isKeyed);
             }
         } catch (err) {
             log('debug', `[handler] stale-refresh failed: ${err.message}`);
