@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-13T12:25:14.215Z",
+  "updated_at": "2026-12-13T21:14:46.656Z",
   "notes": "SubHero (https://subhero.onrender.com/manifest.json) returned HTTP 404 at setup time and can be added once online again.",
   "addons": [
     {
@@ -28,8 +28,8 @@
       "manifest_url": "https://uss.ezerche.com/manifest.json",
       "github_repo": null,
       "state": {
-        "last_checked_at": "2026-12-12T11:22:34.187Z",
-        "manifest_version": "2.18.73",
+        "last_checked_at": "2026-12-13T21:14:46.656Z",
+        "manifest_version": "2.18.75",
         "manifest_description_hash": "2f71c161da4f",
         "manifest_description_preview": "Smart Stremio subtitles that fit your video and your language. Find and sync matching tracks, add bilingual subtitles, or use optional AI translation and second-pass review. Free s",
         "github_latest_tag": null,
