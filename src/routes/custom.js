@@ -49,6 +49,11 @@ router.get('/translate', (_req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, 'translate.html'));
 });
 
+router.get('/tools', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+    res.sendFile(path.join(PUBLIC_DIR, 'tools.html'));
+});
+
 router.get('/api/custom-sub/pending.srt', (req, res) => {
     const jobParam = String(req.query.job || '').trim();
     let stageText = 'جاري استخراج وترجمة الفيديو بالخلفية...';

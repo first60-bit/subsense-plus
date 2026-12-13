@@ -461,10 +461,11 @@ async function probeEmbeddedSubtitleTracks(fileUrl, authHeader) {
         const title = String((st.tags && (st.tags.title || st.tags.TITLE)) || '');
         const disp = st.disposition || {};
         const isForced = Boolean(disp.forced) || /\bforced\b/i.test(title);
+        const isSignsTrack = isForced || /\b(?:signs?|songs?\s*&\s*signs?|signs?\s*&\s*songs?|on[- ]?screen)\b/i.test(title);
         const isSdh = Boolean(disp.hearing_impaired) || /\b(sdh|cc|hi)\b/i.test(title);
         const isBitmap = BITMAP_SUB_CODECS.has(codec) || /^(?:hdmv_pgs_subtitle|pgssub|dvd_subtitle|vobsub)$/i.test(codec);
         const isText = !isBitmap && (TEXT_SUB_CODECS.has(codec) || /text|srt|sub|vtt|ass|ssa/i.test(codec));
-        return { index: st.index, ord, codec, lang, title, isForced, isSdh, isText, isBitmap };
+        return { index: st.index, ord, codec, lang, title, isForced, isSignsTrack, isSdh, isText, isBitmap };
     });
     const textStreams = allSubStreams.filter(s => s.isText);
     const bitmapStreams = allSubStreams.filter(s => s.isBitmap);
@@ -524,6 +525,25 @@ async function probeEmbeddedSubtitleTracks(fileUrl, authHeader) {
         return diff !== 0 ? diff : (a.ord - b.ord);
     });
 
+    const pickBestForced = (targetLang) => {
+        let best = null, bestScore = -1;
+        for (const t of textStreams) {
+            if (!t.isSignsTrack) continue;
+            const langMatch = targetLang === 'ara'
+                ? (t.lang === 'ara' || t.lang === 'ar' || /arab/i.test(t.title))
+                : (t.lang === 'eng' || t.lang === 'en' || /eng/i.test(t.title));
+            let s = 0;
+            if (langMatch) s += 100;
+            else if (targetLang === 'eng' && (t.lang === 'und' || !t.lang)) s += 30;
+            else continue;
+            if (!t.isSdh) s += 15;
+            if (t.codec === 'subrip' || t.codec === 'srt') s += 8;
+            else if (t.codec === 'ass' || t.codec === 'ssa' || t.codec === 'webvtt') s += 5;
+            if (s > bestScore) { bestScore = s; best = t; }
+        }
+        return best;
+    };
+
     return {
         allCount: streams.length,
         textStreams,
@@ -532,6 +552,8 @@ async function probeEmbeddedSubtitleTracks(fileUrl, authHeader) {
         bitmapSyncTracks,
         bestArabic: pickBest('ara'),
         bestEnglish: pickBest('eng'),
+        bestForcedArabic: pickBestForced('ara'),
+        bestForcedEnglish: pickBestForced('eng'),
         durationSec,
         videoFps
     };
@@ -779,6 +801,18 @@ async function extractTrackAsSrt(fileUrl, authHeader, streamIndex) {
     return normalizeSubtitleText(stdout);
 }
 
+async function extractForcedSignsAsSrt(fileUrl, authHeader, streamIndex, opts = {}) {
+    const args = ['-nostdin', '-v', 'error'];
+    const hdr = buildFfmpegHeaders(authHeader);
+    if (hdr) args.push('-headers', hdr);
+    args.push('-i', fileUrl, '-vn', '-an', '-map', `0:${streamIndex}`, '-c:s', 'srt', '-f', 'srt', 'pipe:1');
+    const { stdout } = await execFileAsync('ffmpeg', args, {
+        timeout: opts.timeoutMs || 25000,
+        maxBuffer: 4 * 1024 * 1024
+    });
+    return normalizeSubtitleText(stdout);
+}
+
 function recordJobHistory(key, job) {
     jobHistory.set(key, { ...job });
     if (jobHistory.size > MAX_HISTORY) {
@@ -906,10 +940,39 @@ function triggerEmbeddedExtraction({ imdbId, season = 0, episode = 0, filename =
                 rawAr = cleanSubtitleAds(aud.arSrt, 'srt');
             }
 
+            const activeGeminiKey = geminiApiKey || process.env.GEMINI_API_KEY || null;
+            const forcedTrack = probe.bestForcedArabic || probe.bestForcedEnglish;
+            const mainIdx = rawAr && probe.bestArabic ? probe.bestArabic.index : (probe.bestEnglish ? probe.bestEnglish.index : -1);
+            let forcedSignsCache = null;
+            const tryMergeForcedSigns = async (arText) => {
+                if (!forcedTrack || forcedTrack.index === mainIdx) return arText;
+                try {
+                    if (!forcedSignsCache) {
+                        const rawSigns = await extractForcedSignsAsSrt(matchedFile.url, authHeader, forcedTrack.index, { timeoutMs: 20000 });
+                        forcedSignsCache = cleanSubtitleAds(rawSigns, 'srt');
+                    }
+                    if (!forcedSignsCache) return arText;
+                    const { mergeOnScreenSignsIntoArabic } = require('./aiTranslator');
+                    const merged = await mergeOnScreenSignsIntoArabic({
+                        arabicContent: arText,
+                        signsSrt: forcedSignsCache,
+                        signsLang: probe.bestForcedArabic ? 'ara' : 'eng',
+                        format: 'srt',
+                        apiKey: activeGeminiKey,
+                        contextTitle: matchedFile.name,
+                        signsCacheKey: `embedded:${key}`
+                    });
+                    return (merged && merged.content) ? merged.content : arText;
+                } catch (_) {
+                    return arText;
+                }
+            };
+
             if (rawAr) {
+                const arWithSigns = await tryMergeForcedSigns(rawAr);
                 savedTracks.push(await saveCustomSubtitle({
                     imdbId: normImdb, season: s, episode: e, lang: 'ara',
-                    releaseName: matchedFile.name, source: useAudioFallback ? 'embedded-ai' : 'embedded', content: fixArabicSubtitle(rawAr)
+                    releaseName: matchedFile.name, source: useAudioFallback ? 'embedded-ai' : 'embedded', content: fixArabicSubtitle(arWithSigns)
                 }));
             }
             const cleanedEng = rawEn;
@@ -926,7 +989,6 @@ function triggerEmbeddedExtraction({ imdbId, season = 0, episode = 0, filename =
                 } catch (_) { /* optional */ }
             }
 
-            const activeGeminiKey = geminiApiKey || process.env.GEMINI_API_KEY || null;
             if (!rawAr && cleanedEng && activeGeminiKey) {
                 setStage('translating', 'جاري ترجمة النص إلى العربية عبر Gemini AI...');
                 const hash8 = crypto.createHash('sha256').update(cleanedEng).digest('hex').slice(0, 8);
@@ -936,7 +998,8 @@ function triggerEmbeddedExtraction({ imdbId, season = 0, episode = 0, filename =
                     apiKey: activeGeminiKey, contextTitle: matchedFile.name,
                     imdbId: normImdb, season: s, episode: e
                 });
-                const cleanTranslated = fixArabicSubtitle(cleanSubtitleAds(tr.content, 'srt'));
+                const arWithSigns = await tryMergeForcedSigns(cleanSubtitleAds(tr.content, 'srt'));
+                const cleanTranslated = fixArabicSubtitle(arWithSigns);
                 savedTracks.push(await saveCustomSubtitle({
                     imdbId: normImdb, season: s, episode: e, lang: 'ara',
                     releaseName: matchedFile.name, source: 'embedded-ai', content: cleanTranslated
@@ -971,6 +1034,6 @@ module.exports = {
     saveCustomSubtitle, getCustomSubtitles, getCustomSubtitleById,
     getCustomSubtitleByEpisodeLang, deleteCustomSubtitle, listRecentCustomSubtitles,
     isEmbeddedExtractionConfigured, findWebdavFileByFilename, getWebdavConfig, propfindDir,
-    probeEmbeddedSubtitleTracks, extractTrackAsSrt, extractSparseTrackAsSrt, extractSparseBitmapTrackIntervals,
+    probeEmbeddedSubtitleTracks, extractTrackAsSrt, extractForcedSignsAsSrt, extractSparseTrackAsSrt, extractSparseBitmapTrackIntervals,
     triggerEmbeddedExtraction, getExtractionJob, getExtractionStatusSummary
 };

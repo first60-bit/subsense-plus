@@ -1344,6 +1344,48 @@ const mkvWarmMissCache = new Map(); // refKey -> { ts, ttlMs }
 const MKV_NOT_FOUND_TTL_MS = 15 * 1000;
 const MKV_NO_TRACK_TTL_MS = 15 * 60 * 1000;
 
+const mkvForcedSignsCache = new Map(); // refKey -> { lang, srt, cueCount, ts }
+const mkvForcedPending = new Set();
+const MKV_FORCED_SIGNS_TTL_MS = 2 * 60 * 60 * 1000;
+
+function getCachedMkvForcedSigns(mkvKey) {
+    if (!mkvKey) return null;
+    const hit = mkvForcedSignsCache.get(mkvKey);
+    if (!hit) return null;
+    if (Date.now() - hit.ts > MKV_FORCED_SIGNS_TTL_MS) {
+        mkvForcedSignsCache.delete(mkvKey);
+        return null;
+    }
+    return hit;
+}
+
+function warmForcedSignsInBackground(refKey, fileUrl, authHeader, probe, fileSize) {
+    if (!refKey || !probe || mkvForcedSignsCache.has(refKey) || mkvForcedPending.has(refKey)) return;
+    if (fileSize && Number(fileSize) > 6 * 1024 * 1024 * 1024) return;
+    const forcedTrack = probe.bestForcedArabic || probe.bestForcedEnglish;
+    if (!forcedTrack || typeof forcedTrack.index !== 'number') return;
+    const lang = probe.bestForcedArabic ? 'ara' : 'eng';
+    mkvForcedPending.add(refKey);
+    setImmediate(async () => {
+        try {
+            const ex = require('./embeddedExtractor');
+            const srt = await ex.extractForcedSignsAsSrt(fileUrl, authHeader, forcedTrack.index, { timeoutMs: 25000 });
+            const ivs = extractCueIntervals(srt, 'srt');
+            if (ivs.length >= 1 && ivs.length <= 80) {
+                if (mkvForcedSignsCache.size >= 80) {
+                    mkvForcedSignsCache.delete(mkvForcedSignsCache.keys().next().value);
+                }
+                mkvForcedSignsCache.set(refKey, { lang, srt, cueCount: ivs.length, ts: Date.now() });
+                log('info', `[refSync] cached forced signs for ${refKey} (${ivs.length} cues, lang=${lang})`);
+            }
+        } catch (err) {
+            log('debug', `[refSync] forced signs warm skipped for ${refKey}: ${err.message}`);
+        } finally {
+            mkvForcedPending.delete(refKey);
+        }
+    });
+}
+
 function normMkvRefKey(videoFilename) {
     if (!isRealFilename(videoFilename)) return null;
     const stem = String(videoFilename)
@@ -1500,6 +1542,7 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
             // Always run lightweight (<1MB) ffprobe header check first so we learn exact videoFps & duration
             const probe = await ex.probeEmbeddedSubtitleTracks(f.url, authHeader);
             if (abortController.signal.aborted) return null;
+            warmForcedSignsInBackground(refKey, f.url, authHeader, probe, f.size);
             const candidateTracks = (probe.syncTracks && probe.syncTracks.length > 0)
                 ? probe.syncTracks.slice(0, 3)
                 : [probe.bestEnglish || probe.bestArabic || (probe.textStreams && probe.textStreams[0])].filter(Boolean);
@@ -1850,6 +1893,7 @@ module.exports = {
     resolveReferenceForVideo,
     normMkvRefKey,
     waitForMkvRef,
+    getCachedMkvForcedSigns,
     recordRecentTitleRef,
     getRecentTitleRef,
     releaseMatchTier,

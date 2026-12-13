@@ -917,8 +917,8 @@ const {
     buildBilingualSubtitle
 } = require('../sync');
 const { recordDeadSubtitleUrl } = require('../cache/deadSubtitles');
-const { resolveReferenceForVideo, getRecentTitleRef } = require('../sync/referenceSync');
-const { normalizeTranslationSourceKey, normalizeEpisodeTranslationKey, getCachedTranslation, getTranslationProgress } = require('../sync/aiTranslator');
+const { resolveReferenceForVideo, getRecentTitleRef, getCachedMkvForcedSigns } = require('../sync/referenceSync');
+const { normalizeTranslationSourceKey, normalizeEpisodeTranslationKey, getCachedTranslation, getTranslationProgress, mergeOnScreenSignsIntoArabic } = require('../sync/aiTranslator');
 const { providerManager } = require('../providers');
 
 const NEXT_EP_DEDUPE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -1644,6 +1644,39 @@ router.get('/sync-proxy', async (req, res) => {
                 format = 'srt';
             }
             subContent = adjustTiming(subContent, format, { offsetMs, scaleFactor });
+        }
+
+        // Patch any cached MKV forced/on-screen signs into Arabic tracks without re-translating the episode
+        const signsMkvKey = effectiveRefKey.startsWith('mkv:') ? effectiveRefKey : (vidfile ? normMkvRefKey(String(vidfile)) : null);
+        if (signsMkvKey && (format === 'srt' || format === 'vtt') && (translate === 'ara' || /[\u0600-\u06FF]/.test(subContent))) {
+            const cachedSigns = getCachedMkvForcedSigns(signsMkvKey);
+            if (cachedSigns && cachedSigns.srt) {
+                const signGeminiKey = decryptGeminiToken(gk) || null;
+                const signOpenrouterKey = decryptGeminiToken(ork) || null;
+                const mergePromise = mergeOnScreenSignsIntoArabic({
+                    arabicContent: subContent,
+                    signsSrt: cachedSigns.srt,
+                    signsLang: cachedSigns.lang || 'eng',
+                    format,
+                    apiKey: signGeminiKey,
+                    openrouterKey: signOpenrouterKey,
+                    dialect: aiDialect,
+                    contextTitle: vidfile || subfile || '',
+                    signsCacheKey: signsMkvKey
+                });
+                const SIGN_TIMEOUT = Symbol('signs-timeout');
+                const merged = await Promise.race([
+                    mergePromise,
+                    new Promise((resolve) => setTimeout(() => resolve(SIGN_TIMEOUT), 3500))
+                ]);
+                if (merged === SIGN_TIMEOUT) {
+                    mergePromise.catch(() => {});
+                } else if (merged && merged.addedCount > 0 && merged.content) {
+                    subContent = merged.content;
+                    syncLabel = syncLabel ? `${syncLabel}+signs(${merged.addedCount})` : `signs(${merged.addedCount})`;
+                    log('info', `[sync-proxy] merged ${merged.addedCount} forced on-screen signs from ${signsMkvKey}`);
+                }
+            }
         }
 
         // Apply Bilingual merge (Arabic on top + subtle English below) when requested

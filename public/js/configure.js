@@ -1287,6 +1287,7 @@ const I18N = {
     en: {
         navConfigure: 'Configure',
         navCustomSub: 'Custom Sub',
+        navTools: 'Tools',
         navStats: 'Stats',
         heroBadge1: 'STREMIO + WUPLAY READY',
         heroBadge2: 'SMART MKV & REF SYNC',
@@ -1360,11 +1361,23 @@ const I18N = {
         bsTop: 'Top of Screen + Bottom Arabic',
         openrouterTitle: 'OpenRouter API Key (Backup / Alternative AI)',
         openrouterHelp: 'Acts as automatic failover if Gemini is busy, or as your main AI key. Get a key at',
-        searchPlaceholder: 'Search languages...'
+        searchPlaceholder: 'Search languages...',
+        guidesCardTitle: 'Troubleshooting & Quick Guides',
+        guidesCardTag: 'GUIDES',
+        guide1Title: 'Subtitles not showing in Stremio or WuPlay?',
+        guide1Body: 'Ensure at least one language is selected above, re-install the updated manifest URL in Stremio, and check the live status card below. If a release is missing Arabic subtitles, enable Gemini AI Auto mode and pick the ⭐ AUTO track.',
+        guide2Title: 'Languages, RTL repair & Browser Subtitle Toolbox',
+        guide2Body: 'SubSense+ repairs Windows-1256 encoding and Arabic RTL punctuation automatically. For offline files, use our browser-only Subtitle Toolbox to convert ASS/VTT/SRT, shift FPS, or audit quality locally without uploading.',
+        guideToolsCta: 'Open Subtitle Toolbox',
+        guide3Title: 'Anime, Kitsu IDs & Styled ASS Subtitles',
+        guide3Body: 'Anime titles are matched via IMDb, Kitsu, and AnimeTosho. Enable "Keep original ASS/SSA styled subtitles" in Step 1 only if your player supports libass; otherwise clean VTT/SRT with on-screen signs is served automatically.',
+        guide4Title: 'AIOStreams & TorBox Best Sync Setup',
+        guide4Body: 'When wrapping SubSense+ inside AIOStreams, keep video filename forwarding enabled so smart release matching works. Adding your TorBox API key lets SubSense+ probe embedded MKV tracks and forced signs directly from your stream.'
     },
     ar: {
         navConfigure: 'الإعدادات',
         navCustomSub: 'ترجمة خاصة',
+        navTools: 'الأدوات',
         navStats: 'الإحصائيات',
         heroBadge1: 'متوافق مع ستريميو و وو بلاي',
         heroBadge2: 'مزامنة ذكية متعددة المقاطع',
@@ -1438,7 +1451,18 @@ const I18N = {
         bsTop: 'الإنجليزي أعلى الشاشة والعربي بالأسفل',
         openrouterTitle: 'مفتاح OpenRouter (بديل واحتياطي ذكي للترجمة)',
         openrouterHelp: 'يعمل كبديل تلقائي عند ضغط خوادم Gemini أو كمزود رئيسي. احصل على مفتاح من',
-        searchPlaceholder: 'ابحث عن اللغة...'
+        searchPlaceholder: 'ابحث عن اللغة...',
+        guidesCardTitle: 'أدلة سريعة وحلول الأعطال',
+        guidesCardTag: 'إرشادات',
+        guide1Title: 'الترجمة لا تظهر في ستريميو أو وو بلاي؟',
+        guide1Body: 'تأكد من اختيار لغة واحدة على الأقل بالأعلى، ثم أعد تثبيت رابط الإضافة المحدّث في ستريميو وتحقق من بطاقة الحالة بالأسفل. إذا غابت الترجمة العربية لإصدار معيّن، فعّل الترجمة الذكية التلقائية واختر مسار ⭐ AUTO.',
+        guide2Title: 'اللغات وإصلاح العربية وأدوات المتصفح المحلية',
+        guide2Body: 'يُصلح SubSense+ ترميز Windows-1256 واتجاه العربية تلقائياً. وللملفات الموجودة على جهازك، استخدم صندوق أدوات الترجمة داخل المتصفح للتحويل وتعديل FPS وفحص الجودة محلياً دون رفع أي ملف.',
+        guideToolsCta: 'فتح صندوق أدوات الترجمة',
+        guide3Title: 'الأنمي ومعرّفات Kitsu وترجمات ASS الملونة',
+        guide3Body: 'يتم مطابقة الأنمي عبر IMDb وKitsu وAnimeTosho. فعّل خيار الإبقاء على تنسيق ASS في الخطوة ١ فقط إذا كان المشغّل يدعم libass، وإلا فستصلك نسخة VTT/SRT نظيفة مع نصوص الشاشة تلقائياً.',
+        guide4Title: 'أفضل إعداد للمزامنة مع AIOStreams وTorBox',
+        guide4Body: 'عند استخدام الإضافة داخل AIOStreams، أبقِ خيار تمرير اسم ملف الفيديو مفعّلاً لضمان تطابق النسخة. وإضافة مفتاح TorBox تتيح فحص المسارات المدمجة واللافتات الإجبارية مباشرة من البث.'
     }
 };
 

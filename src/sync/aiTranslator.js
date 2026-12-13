@@ -313,15 +313,18 @@ function rebuildSubtitleBlocks(parsed, translatedMap, format = 'srt') {
 }
 
 const NON_SPEAKER_PREFIXES = new Set(['AM', 'PM', 'HTTP', 'HTTPS', 'NOTE', 'TV', 'ID', 'OK', 'PS']);
+const ONSCREEN_TAG_RE = /\[(ON[- ]?SCREEN|SIGN|TEXT(?: MESSAGE)?|CAPTION|TITLE|SUBTITLE|NOTE|BANNER|CHYRON|NEWS|NEWSPAPER|LETTER|SCREEN)\s*:\s*([^\]\n]{1,140})\]|\((ON[- ]?SCREEN|SIGN|TEXT(?: MESSAGE)?|CAPTION|TITLE|SUBTITLE|NOTE|BANNER|CHYRON|NEWS|NEWSPAPER|LETTER|SCREEN)\s*:\s*([^)\n]{1,140})\)/gi;
 
 /**
  * Strip SDH/HI (Hearing Impaired) sound effects, actor action descriptions, music cues,
  * and ALL-CAPS speaker prefixes before AI translation, while preserving any explicit speaker
- * label as read-only metadata for grammatical gender resolution.
+ * label as read-only metadata for grammatical gender resolution and keeping explicit on-screen signs.
  */
 function extractSdhCue(rawText) {
     if (!rawText) return { text: '', speaker: null };
     let s = String(rawText).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    // Unwrap explicit on-screen signs/captions before removing general SDH brackets
+    s = s.replace(ONSCREEN_TAG_RE, (_, _k1, v1, _k2, v2) => (v1 || v2 || '').trim());
     // Remove bracketed [...] and parenthetical (...) SDH descriptions (including multi-line ones)
     s = s.replace(/\[[^\]]*\]/g, '');
     s = s.replace(/\([^)]*\)/g, '');
@@ -394,7 +397,7 @@ function buildSystemPrompt(dialect = 'fusha') {
         '1. For EVERY input cue, first copy its exact `id` and the first 2-4 words of its English text into `src`, then put the Arabic translation of ONLY that cue in `text`.',
         '2. Many cues are fragments of one sentence split across 2-3 consecutive timestamps (e.g. live TV captions). Translate ONLY the words belonging to that exact cue `id` so timing stays 100% locked.',
         '3. NEVER merge two consecutive cues into one `id`. NEVER skip or shift any `id`. Output array MUST have the exact same length and exact same `id` values as input.',
-        '4. Translate SPOKEN DIALOGUE ONLY. Preserve intentional line breaks (`\\n`) and HTML tags. Do NOT add or translate sound effects, actor actions, stage directions, music notes, or character name labels into `text`.',
+        '4. Translate SPOKEN DIALOGUE and any explicit on-screen text/signs/messages/titles present in `lines`. Preserve intentional line breaks (`\\n`) and HTML tags. Do NOT add or translate sound effects, actor actions, stage directions, music notes, or character name labels into `text`.',
         '5. If `previous_context` (which may contain `{en, ar}` pairs or English lines) or `next_context` arrays are provided, treat them strictly as READ-ONLY surrounding dialogue to maintain speaker gender, pronouns, and scene continuity. NEVER re-translate or include context lines in `translations`; output ONLY the exact `id`s present in `lines`.',
         'ARABIC GRAMMATICAL GENDER & CONTEXT RULES (CRITICAL):',
         '6. SPEAKER VS. ADDRESSEE RULE (CRITICAL): First-person forms ("I/me/my": أنا متعب/متعبة، آسف/آسفة) MUST match the SPEAKER\'s gender. Second-person forms ("you/your", imperatives, verbs: أنتَ/أنتِ، تريد/تريدين، لكَ/لكِ) MUST match the ADDRESSEE\'s (LISTENER\'s) gender — NEVER copy the speaker\'s gender onto "you" (when a woman speaks to a man, "I" is feminine and "you" is MASCULINE).',
@@ -899,13 +902,175 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
     }
 }
 
+function parseBlockStartEndMs(timeLine) {
+    const m = String(timeLine || '').match(/(\d{1,2}:\d{2}(?::\d{2})?[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[,.]\d{3})/);
+    if (!m) return null;
+    const toMs = (t) => {
+        const parts = t.replace(',', '.').split(':');
+        if (parts.length === 2) return Math.round(((+parts[0]) * 60 + parseFloat(parts[1])) * 1000);
+        if (parts.length === 3) return Math.round(((+parts[0]) * 3600 + (+parts[1]) * 60 + parseFloat(parts[2])) * 1000);
+        return NaN;
+    };
+    const startMs = toMs(m[1]);
+    const endMs = toMs(m[2]);
+    return (Number.isFinite(startMs) && Number.isFinite(endMs)) ? { startMs, endMs } : null;
+}
+
+function normalizeArabicCompare(text) {
+    return String(text || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/[\u064B-\u065F\u0670\u200e\u200f\u202a-\u202e]/g, '')
+        .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+}
+
+function formatTimeLineForFormat(startMs, endMs, format) {
+    const fmtMs = (ms) => {
+        const clamped = Math.max(0, Math.round(ms));
+        const h = Math.floor(clamped / 3600000);
+        const m = Math.floor((clamped % 3600000) / 60000);
+        const s = Math.floor((clamped % 60000) / 1000);
+        const millis = clamped % 1000;
+        const sep = format === 'vtt' ? '.' : ',';
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}${sep}${String(millis).padStart(3, '0')}`;
+    };
+    return `${fmtMs(startMs)} --> ${fmtMs(endMs)}`;
+}
+
+async function mergeOnScreenSignsIntoArabic({ arabicContent, signsSrt, signsLang = 'eng', format = 'srt', apiKey = null, openrouterKey = null, dialect = 'fusha', contextTitle = '', signsCacheKey = null }) {
+    try {
+        if (!arabicContent || !signsSrt) return { content: arabicContent, addedCount: 0, cached: false };
+        const parsedSigns = parseSubtitleBlocks(signsSrt, 'srt');
+        const signCues = [];
+        for (const c of parsedSigns.cues) {
+            const cleaned = extractSdhCue(c.text).text;
+            const span = parseBlockStartEndMs(c.timeLine);
+            if (!cleaned || !span || !/[A-Za-z0-9\u0600-\u06FF]/.test(cleaned)) continue;
+            signCues.push({ id: signCues.length + 1, startMs: span.startMs, endMs: span.endMs, text: cleaned });
+        }
+        if (signCues.length === 0 || signCues.length > 80) {
+            return { content: arabicContent, addedCount: 0, cached: false };
+        }
+
+        const dl = normalizeDialect(dialect);
+        let translatedById = new Map();
+        let usedCache = false;
+
+        if (signsLang === 'ara') {
+            for (const sc of signCues) translatedById.set(sc.id, sc.text);
+        } else {
+            const hash = crypto.createHash('sha256').update(signsSrt).digest('hex').slice(0, 20);
+            const fullCacheKey = `signs:${signsCacheKey || hash}::ara:${dl}`;
+            const cachedSigns = await getCachedTranslation(fullCacheKey).catch(() => null);
+            if (cachedSigns && cachedSigns.content) {
+                try {
+                    const obj = JSON.parse(cachedSigns.content);
+                    for (const [k, v] of Object.entries(obj)) translatedById.set(Number(k), String(v));
+                    usedCache = true;
+                } catch (_) {}
+            }
+            if (translatedById.size === 0) {
+                const keys = getEffectiveGeminiKeys(apiKey);
+                if (keys.length === 0 && !openrouterKey) {
+                    return { content: arabicContent, addedCount: 0, cached: false };
+                }
+                const keyPool = keys.map((k) => ({ key: k, tag: keyTag(k), ai: new GoogleGenAI({ apiKey: k }) }));
+                const modelCandidates = getModelCandidates();
+                const startModelIdx = pickStartModelIdx(modelCandidates);
+                const systemPrompt = [
+                    'You translate concise on-screen text, signs, titles, and text messages from movies/series into natural Arabic subtitles.',
+                    DIALECT_STYLE_LINE[dl] || DIALECT_STYLE_LINE.fusha,
+                    'Return ONLY valid JSON: {"translations": [{"id": number, "src": string, "to": "n", "text": string}]}.'
+                ].join('\n');
+                const payload = {
+                    context: contextTitle || 'On-screen text & signs',
+                    lines: signCues.map((c) => ({ id: c.id, text: c.text }))
+                };
+                const res = await requestBatchTranslation(keyPool, modelCandidates, startModelIdx, payload, { systemPrompt, openrouterKey });
+                collectVerifiedTranslations(signCues, res.translations, translatedById);
+                if (translatedById.size > 0) {
+                    const obj = {};
+                    for (const [k, v] of translatedById.entries()) obj[k] = v;
+                    saveCachedTranslation(fullCacheKey, {
+                        sourceUrl: signsCacheKey || hash,
+                        targetLang: 'ara',
+                        model: res.model,
+                        cueCount: signCues.length,
+                        content: JSON.stringify(obj)
+                    }).catch(() => {});
+                }
+            }
+        }
+
+        if (translatedById.size === 0) {
+            return { content: arabicContent, addedCount: 0, cached: usedCache };
+        }
+
+        const parsedMain = parseSubtitleBlocks(arabicContent, format);
+        const mergedCues = parsedMain.cues.map((c) => {
+            const span = parseBlockStartEndMs(c.timeLine);
+            return {
+                startMs: span ? span.startMs : 0,
+                endMs: span ? span.endMs : 0,
+                timeLine: c.timeLine,
+                prefix: c.prefix,
+                text: c.text
+            };
+        });
+
+        let addedCount = 0;
+        for (const sc of signCues) {
+            const arSign = translatedById.get(sc.id);
+            if (!arSign) continue;
+            const normSign = normalizeArabicCompare(arSign);
+            if (!normSign) continue;
+            const duplicate = mergedCues.some((m) => {
+                if (Math.abs(m.startMs - sc.startMs) > 2000) return false;
+                const normMain = normalizeArabicCompare(m.text);
+                return normMain && (normMain.includes(normSign) || normSign.includes(normMain));
+            });
+            if (duplicate) continue;
+            mergedCues.push({
+                startMs: sc.startMs,
+                endMs: sc.endMs,
+                timeLine: formatTimeLineForFormat(sc.startMs, sc.endMs, format),
+                prefix: [],
+                text: arSign
+            });
+            addedCount++;
+        }
+
+        if (addedCount === 0) {
+            return { content: arabicContent, addedCount: 0, cached: usedCache };
+        }
+
+        mergedCues.sort((a, b) => a.startMs - b.startMs);
+        const rebuiltCues = mergedCues.map((c, idx) => ({
+            id: idx + 1,
+            prefix: format === 'vtt' ? c.prefix : [String(idx + 1)],
+            timeLine: c.timeLine,
+            text: c.text
+        }));
+        const translatedMap = new Map(rebuiltCues.map((c) => [c.id, c.text]));
+        const outContent = rebuildSubtitleBlocks({ headerBlocks: parsedMain.headerBlocks, cues: rebuiltCues }, translatedMap, format);
+        return { content: outContent, addedCount, cached: usedCache };
+    } catch (err) {
+        log('debug', `[aiTranslate] mergeOnScreenSignsIntoArabic skipped: ${err.message}`);
+        return { content: arabicContent, addedCount: 0, cached: false };
+    }
+}
+
 module.exports = {
     normalizeTranslationSourceKey,
     normalizeEpisodeTranslationKey,
     normalizeArabicTashkeel,
+    extractSdhCue,
     parseSubtitleBlocks,
     rebuildSubtitleBlocks,
     translateSubtitleWithGemini,
+    mergeOnScreenSignsIntoArabic,
     getCachedTranslation,
     getTranslationProgress,
     parseGeminiKeys

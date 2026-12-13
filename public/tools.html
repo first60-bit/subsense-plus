@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SubSense+ · صندوق أدوات الترجمة</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#F5E8C8; --card:#FFFFFF; --border:#000000; --text:#0B0B0B; --muted:#4B5347; --accent:#7FB539; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:0 0 48px; font-family:'Cairo',system-ui,sans-serif; background:var(--bg); color:var(--text); line-height:1.6; }
+  .topbar { background:var(--bg); border-bottom:2px solid #000; padding:12px 20px; margin-bottom:22px; }
+  .topbar-inner { max-width:940px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+  .nav-links { display:flex; gap:8px; flex-wrap:wrap; }
+  .back-btn { background:#FFF; color:#0B0B0B; border:2px solid #000; border-radius:6px; box-shadow:2px 3px 0 #000; padding:6px 14px; font-weight:800; text-decoration:none; font-size:0.88rem; }
+  .back-btn:hover { background:#C9E29A; }
+  .wrap { max-width:940px; margin:0 auto; padding:0 16px; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.45rem; font-weight:800; }
+  .badge { font-size:0.82rem; font-weight:800; padding:5px 12px; border-radius:6px; border:2px solid #000; box-shadow:2px 2px 0 #000; background:#C9E29A; color:#0B0B0B; }
+  .card { background:var(--card); border:2px solid #000; border-radius:10px; box-shadow:4px 4px 0 #000; padding:20px; margin-bottom:18px; }
+  h2 { margin:0 0 14px; font-size:1.08rem; font-weight:800; border-bottom:2px solid #000; padding-bottom:8px; }
+  .grid-2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .grid-4 { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  @media (max-width:720px){ .grid-2, .grid-4 { grid-template-columns:1fr; } }
+  label { display:block; font-size:0.88rem; font-weight:700; margin:8px 0 4px; }
+  input, select, textarea { width:100%; background:#FFF; color:#0B0B0B; border:2px solid #000; border-radius:8px; box-shadow:2px 2px 0 #000; padding:9px 12px; font-size:0.9rem; font-family:inherit; font-weight:600; }
+  textarea { min-height:150px; direction:ltr; font-family:'JetBrains Mono',monospace; font-size:0.8rem; }
+  .checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:8px; margin-top:12px; }
+  .check { display:flex; align-items:center; gap:8px; font-size:0.88rem; font-weight:700; cursor:pointer; background:#FAF7EE; border:1.5px solid #000; border-radius:8px; padding:8px 10px; }
+  .check input { width:18px; height:18px; box-shadow:none; margin:0; }
+  .row { display:flex; gap:10px; align-items:center; margin-top:14px; flex-wrap:wrap; }
+  button { background:#7FB539; color:#000; border:2px solid #000; border-radius:8px; box-shadow:3px 3px 0 #000; padding:9px 16px; font-size:0.9rem; font-weight:800; font-family:inherit; cursor:pointer; }
+  button:hover:not(:disabled) { background:#8FC945; transform:translate(-1px,-1px); box-shadow:4px 4px 0 #000; }
+  button.secondary { background:#F5B800; }
+  button.neutral { background:#FFF; }
+  .pills { display:flex; flex-wrap:wrap; gap:8px; }
+  .pill { font-size:0.82rem; font-weight:800; padding:5px 10px; border:2px solid #000; border-radius:8px; background:#FAF7EE; }
+  .pill.good { background:#C9E29A; }
+  .pill.warn { background:#FDE074; }
+  .pill.bad { background:#FFCAC6; }
+  .msg { margin-top:10px; padding:9px 12px; border-radius:8px; border:2px solid #000; font-size:0.88rem; font-weight:700; display:none; }
+  .msg.ok { display:block; background:#C9E29A; }
+  .msg.err { display:block; background:#FFCAC6; }
+  table { width:100%; border-collapse:collapse; font-size:0.84rem; }
+  th, td { text-align:right; padding:8px 6px; border-bottom:1.5px solid #000; vertical-align:top; }
+  th { color:var(--muted); font-weight:800; }
+  code { direction:ltr; display:inline-block; background:#FAF7EE; border:1.5px solid #000; padding:2px 6px; border-radius:5px; font-size:0.78rem; font-family:'JetBrains Mono',monospace; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="topbar-inner">
+    <span style="font-weight:800;font-size:1.05rem;">SubSense+</span>
+    <div class="nav-links">
+      <a class="back-btn" href="/configure">الإعدادات</a>
+      <a class="back-btn" href="/translate">ترجمة خاصة</a>
+      <a class="back-btn" href="/stats">الإحصائيات</a>
+    </div>
+  </div>
+</div>
+<div class="wrap">
+  <header>
+    <h1>صندوق أدوات الترجمة (<span dir="ltr">Subtitle Toolbox</span>)</h1>
+    <span class="badge">معالجة محلية 100% داخل متصفحك — لا يُرفع ملفك لأي خادم</span>
+  </header>
+
+  <div class="card">
+    <h2>1. استيراد الملف وفك الترميز التلقائي</h2>
+    <div class="grid-2">
+      <div>
+        <label for="fileInput">اختر ملف ترجمة (<span dir="ltr">.srt / .vtt / .ass / .ssa</span>)</label>
+        <input id="fileInput" type="file" accept=".srt,.vtt,.ass,.ssa,.txt" />
+      </div>
+      <div>
+        <label for="encodingSelect">ترميز الملف</label>
+        <select id="encodingSelect">
+          <option value="auto">كشف تلقائي (UTF-8 / Windows-1256 / عبري / روسي / يوناني)</option>
+          <option value="utf-8">UTF-8</option>
+          <option value="windows-1256">Windows-1256 (عربي)</option>
+          <option value="windows-1255">Windows-1255 (عبري)</option>
+          <option value="windows-1251">Windows-1251 (سيريلي)</option>
+          <option value="windows-1253">Windows-1253 (يوناني)</option>
+        </select>
+      </div>
+    </div>
+    <label for="inputText">أو الصق نص الترجمة هنا</label>
+    <textarea id="inputText" placeholder="1&#10;00:00:01,000 --> 00:00:04,000&#10;مرحباً بكم!"></textarea>
+    <div id="statusMsg" class="msg"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. فحص الجودة الفوري</h2>
+    <div class="pills" id="qualityPills">
+      <span class="pill">بانتظار تحميل ملف أو لصق ترجمة...</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. التوقيت، الصيغة، والإصلاحات</h2>
+    <div class="grid-4">
+      <div>
+        <label for="offsetSec">إزاحة التوقيت (ثانية ±)</label>
+        <input id="offsetSec" type="number" step="0.1" value="0" dir="ltr" />
+      </div>
+      <div>
+        <label for="fromFps">معدل الإطارات المصدر (<span dir="ltr">FPS</span>)</label>
+        <select id="fromFps" dir="ltr">
+          <option value="0">بدون تغيير</option>
+          <option value="23.976">23.976</option>
+          <option value="24">24.000</option>
+          <option value="25">25.000</option>
+          <option value="29.97">29.970</option>
+        </select>
+      </div>
+      <div>
+        <label for="toFps">معدل الإطارات الهدف (<span dir="ltr">FPS</span>)</label>
+        <select id="toFps" dir="ltr">
+          <option value="0">بدون تغيير</option>
+          <option value="23.976">23.976</option>
+          <option value="24">24.000</option>
+          <option value="25">25.000</option>
+          <option value="29.97">29.970</option>
+        </select>
+      </div>
+      <div>
+        <label for="targetFormat">صيغة التصدير</label>
+        <select id="targetFormat" dir="ltr">
+          <option value="srt">SRT (.srt)</option>
+          <option value="vtt">WebVTT (.vtt)</option>
+        </select>
+      </div>
+    </div>
+    <div class="checks">
+      <label class="check"><input id="optFixRtl" type="checkbox" checked /><span>إصلاح اتجاه العربية وعلامات الترقيم (RTL)</span></label>
+      <label class="check"><input id="optRepairMojibake" type="checkbox" checked /><span>إصلاح الترميز التالف (Mojibake)</span></label>
+      <label class="check"><input id="optRemoveAds" type="checkbox" checked /><span>حذف سطور الإعلانات والروابط</span></label>
+      <label class="check"><input id="optRemoveSdh" type="checkbox" /><span>تنظيف مؤثرات SDH مع حفظ اللافتات</span></label>
+      <label class="check"><input id="optFixOverlaps" type="checkbox" checked /><span>منع تداخل الأوقات تلقائياً</span></label>
+    </div>
+    <div class="row">
+      <button id="applyBtn" type="button">تطبيق ومعاينة</button>
+      <button id="downloadBtn" class="secondary" type="button">تنزيل الملف الناتج</button>
+      <button id="copyBtn" class="neutral" type="button">نسخ النتيجة</button>
+      <button id="resetBtn" class="neutral" type="button">إعادة ضبط</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>4. معاينة أول 12 سطراً بعد المعالجة</h2>
+    <div id="previewBox" style="color:var(--muted);">لا توجد معاينة بعد.</div>
+  </div>
+</div>
+
+<script src="/js/subtitle-toolbox-core.js?v=4.7.7"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let rawBytes = null;
+let loadedFileName = 'subtitle';
+let lastResult = null;
+
+function showStatus(cls, text) {
+  const el = $('statusMsg');
+  el.className = 'msg ' + cls;
+  el.textContent = text;
+}
+
+function renderPills(stats) {
+  if (!stats || stats.totalCues === 0) {
+    $('qualityPills').innerHTML = '<span class="pill">بانتظار تحميل ملف أو لصق ترجمة...</span>';
+    return;
+  }
+  const scoreCls = stats.score >= 85 ? 'good' : (stats.score >= 60 ? 'warn' : 'bad');
+  $('qualityPills').innerHTML = [
+    `<span class="pill ${scoreCls}">الجودة: ${stats.score}/100</span>`,
+    `<span class="pill">الأسطر: ${stats.totalCues}</span>`,
+    `<span class="pill ${stats.overlaps ? 'warn' : 'good'}">التداخلات: ${stats.overlaps}</span>`,
+    `<span class="pill ${stats.highCps ? 'warn' : ''}">سرعة قراءة عالية: ${stats.highCps}</span>`,
+    `<span class="pill ${stats.longLines ? 'warn' : ''}">أسطر طويلة: ${stats.longLines}</span>`,
+    `<span class="pill ${stats.encodingIssues ? 'bad' : 'good'}">مشاكل ترميز: ${stats.encodingIssues}</span>`,
+    `<span class="pill ${stats.adsDetected ? 'warn' : 'good'}">إعلانات مرصودة: ${stats.adsDetected}</span>`
+  ].join('');
+}
+
+function renderPreview(result) {
+  if (!result || !result.cues.length) {
+    $('previewBox').textContent = 'لم يتم العثور على سطور ترجمة صالحة.';
+    return;
+  }
+  const rows = result.cues.slice(0, 12).map((c, idx) => {
+    const start = SubtitleToolbox.formatTimestampMs(c.startMs, result.format);
+    const end = SubtitleToolbox.formatTimestampMs(c.endMs, result.format);
+    const escaped = c.text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+    return `<tr><td>${idx + 1}</td><td><code>${start} → ${end}</code></td><td>${escaped}</td></tr>`;
+  }).join('');
+  $('previewBox').innerHTML = `<table><tr><th>#</th><th>التوقيت</th><th>النص</th></tr>${rows}</table>`;
+}
+
+function runProcessing() {
+  const raw = $('inputText').value;
+  if (!raw.trim()) {
+    lastResult = null;
+    renderPills(null);
+    $('previewBox').textContent = 'لا توجد معاينة بعد.';
+    return;
+  }
+  const res = SubtitleToolbox.processSubtitle(raw, {
+    offsetMs: Math.round((parseFloat($('offsetSec').value) || 0) * 1000),
+    fromFps: parseFloat($('fromFps').value) || 0,
+    toFps: parseFloat($('toFps').value) || 0,
+    targetFormat: $('targetFormat').value,
+    fixRtl: $('optFixRtl').checked,
+    repairMojibake: $('optRepairMojibake').checked,
+    removeAds: $('optRemoveAds').checked,
+    removeSdh: $('optRemoveSdh').checked,
+    fixOverlaps: $('optFixOverlaps').checked
+  });
+  lastResult = res;
+  renderPills(res.statsAfter);
+  renderPreview(res);
+  showStatus('ok', `تمت المعالجة بنجاح (${res.statsAfter.totalCues} سطر بصيغة ${res.format.toUpperCase()}).`);
+}
+
+function decodeLoadedBytes() {
+  if (!rawBytes) return;
+  const decoded = SubtitleToolbox.decodeBytesAuto(rawBytes, $('encodingSelect').value);
+  $('inputText').value = decoded.text;
+  showStatus('ok', `تمت قراءة الملف محلياً بترميز: ${decoded.encoding}`);
+  runProcessing();
+}
+
+$('fileInput').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  loadedFileName = f.name.replace(/\.(srt|vtt|ass|ssa|txt)$/i, '') || 'subtitle';
+  rawBytes = new Uint8Array(await f.arrayBuffer());
+  decodeLoadedBytes();
+});
+
+$('encodingSelect').addEventListener('change', () => {
+  if (rawBytes) decodeLoadedBytes();
+});
+
+$('inputText').addEventListener('input', () => {
+  const parsed = SubtitleToolbox.parseSubtitles($('inputText').value);
+  renderPills(SubtitleToolbox.analyzeQuality(parsed.cues, $('inputText').value));
+});
+
+$('applyBtn').addEventListener('click', runProcessing);
+
+$('downloadBtn').addEventListener('click', () => {
+  if (!lastResult) runProcessing();
+  if (!lastResult || !lastResult.content) return showStatus('err', 'أدخل ترجمة صالحة أولاً.');
+  const ext = lastResult.format === 'vtt' ? 'vtt' : 'srt';
+  const blob = new Blob(['\uFEFF' + lastResult.content], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${loadedFileName}.fixed.${ext}`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+$('copyBtn').addEventListener('click', async () => {
+  if (!lastResult) runProcessing();
+  if (!lastResult || !lastResult.content) return showStatus('err', 'لا يوجد نص لنسخه.');
+  await navigator.clipboard.writeText(lastResult.content);
+  showStatus('ok', 'تم نسخ النص المعالج إلى الحافظة.');
+});
+
+$('resetBtn').addEventListener('click', () => {
+  rawBytes = null;
+  $('fileInput').value = '';
+  $('inputText').value = '';
+  $('offsetSec').value = '0';
+  $('fromFps').value = '0';
+  $('toFps').value = '0';
+  lastResult = null;
+  $('statusMsg').className = 'msg';
+  renderPills(null);
+  $('previewBox').textContent = 'لا توجد معاينة بعد.';
+});
+</script>
+</body>
+</html>

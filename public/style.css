@@ -3619,3 +3619,54 @@ label, .toggle-card-label, .source-name, .sources-summary-label {
     font-weight: 700 !important;
 }
 .footer .github-link svg { fill: #0B0B0B !important; }
+
+.nb-guides-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.nb-guide-item {
+    background: #FAF7EE;
+    border: 2px solid #000000;
+    border-radius: 10px;
+    box-shadow: 2px 3px 0 0 #000000;
+    overflow: hidden;
+}
+.nb-guide-item summary {
+    cursor: pointer;
+    padding: 11px 14px;
+    font-weight: 800;
+    font-size: 0.94rem;
+    color: #0B0B0B;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.nb-guide-item summary::-webkit-details-marker { display: none; }
+.nb-guide-item summary::after {
+    content: '+';
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 1.05rem;
+    font-weight: 800;
+    flex-shrink: 0;
+}
+.nb-guide-item[open] summary {
+    background: #EFE7D2;
+    border-bottom: 2px solid #000000;
+}
+.nb-guide-item[open] summary::after {
+    content: '−';
+}
+.nb-guide-body {
+    padding: 12px 14px;
+    margin: 0;
+    font-size: 0.88rem;
+    line-height: 1.65;
+    color: #2B3028;
+    background: #FFFFFF;
+}
+.nb-guide-body p {
+    margin: 0;
+}

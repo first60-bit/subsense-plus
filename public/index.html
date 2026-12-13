@@ -11,8 +11,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800&family=Caveat:wght@700&family=Inter:wght@400;500;600;700;800&family=Sora:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/theme.css?v=4.7.6">
-    <link rel="stylesheet" href="/style.css?v=4.7.6">
+    <link rel="stylesheet" href="/theme.css?v=4.7.7">
+    <link rel="stylesheet" href="/style.css?v=4.7.7">
     <link rel="prefetch" href="/stats">
 </head>
 <body>
@@ -24,7 +24,7 @@
                     <img src="/logo.png" alt="SubSense+">
                 </div>
                 <span class="nb-brand-title ltr-token">SubSense+</span>
-                <span class="tag tag--green ltr-token" id="versionBadge" style="padding:3px 9px;font-size:11px;">v4.7.6</span>
+                <span class="tag tag--green ltr-token" id="versionBadge" style="padding:3px 9px;font-size:11px;">v4.7.7</span>
                 <div class="header-meta" style="display:inline-flex;align-items:center;"></div>
             </a>
 
@@ -32,6 +32,7 @@
                 <nav class="nav-segmented nav-links">
                     <a href="/configure" class="on active" data-i18n="navConfigure">Configure</a>
                     <a href="/translate" data-i18n="navCustomSub">Custom Sub</a>
+                    <a href="/tools" data-i18n="navTools">Tools</a>
                     <a href="/stats" data-i18n="navStats">Stats</a>
                 </nav>
                 <button type="button" class="nb-lang-btn" id="uiLangToggle" title="Switch interface language">عربي</button>
@@ -521,6 +522,38 @@
             </div>
         </div>
 
+        <!-- Troubleshooting & Quick Guides -->
+        <div class="card" id="quickGuidesCard">
+            <div class="nb-step-head">
+                <div class="nb-step-left">
+                    <span class="nb-step-num" style="background:var(--mint);">?</span>
+                    <h2 class="nb-step-title" data-i18n="guidesCardTitle">Troubleshooting &amp; Quick Guides</h2>
+                </div>
+                <span class="tag tag--white" data-i18n="guidesCardTag">GUIDES</span>
+            </div>
+            <div class="nb-guides-list">
+                <details class="nb-guide-item">
+                    <summary data-i18n="guide1Title">Subtitles not showing in Stremio or WuPlay?</summary>
+                    <p class="nb-guide-body" data-i18n="guide1Body">Ensure at least one language is selected above, re-install the updated manifest URL in Stremio, and check the live status card below. If a release is missing Arabic subtitles, enable Gemini AI Auto mode and pick the ⭐ AUTO track.</p>
+                </details>
+                <details class="nb-guide-item">
+                    <summary data-i18n="guide2Title">Languages, RTL repair &amp; Browser Subtitle Toolbox</summary>
+                    <div class="nb-guide-body">
+                        <p data-i18n="guide2Body">SubSense+ repairs Windows-1256 encoding and Arabic RTL punctuation automatically. For offline files, use our browser-only Subtitle Toolbox to convert ASS/VTT/SRT, shift FPS, or audit quality locally without uploading.</p>
+                        <a href="/tools" class="btn btn-secondary" style="display:inline-block;margin-top:8px;padding:6px 12px;font-size:12px;" data-i18n="guideToolsCta">Open Subtitle Toolbox</a>
+                    </div>
+                </details>
+                <details class="nb-guide-item">
+                    <summary data-i18n="guide3Title">Anime, Kitsu IDs &amp; Styled ASS Subtitles</summary>
+                    <p class="nb-guide-body" data-i18n="guide3Body">Anime titles are matched via IMDb, Kitsu, and AnimeTosho. Enable "Keep original ASS/SSA styled subtitles" in Step 1 only if your player supports libass; otherwise clean VTT/SRT with on-screen signs is served automatically.</p>
+                </details>
+                <details class="nb-guide-item">
+                    <summary data-i18n="guide4Title">AIOStreams &amp; TorBox Best Sync Setup</summary>
+                    <p class="nb-guide-body" data-i18n="guide4Body">When wrapping SubSense+ inside AIOStreams, keep video filename forwarding enabled so smart release matching works. Adding your TorBox API key lets SubSense+ probe embedded MKV tracks and forced signs directly from your stream.</p>
+                </details>
+            </div>
+        </div>
+
         <!-- Live Service & Providers Status -->
         <div class="card" id="serviceStatusCard">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
@@ -537,12 +570,12 @@
         </div>
 
         <footer class="footer" style="text-align:center;margin-top:20px;">
-            <span class="tag tag--white ltr-token" id="footerVersionBadge">SubSense+ v4.7.6 · Neobrutalism Edition</span>
+            <span class="tag tag--white ltr-token" id="footerVersionBadge">SubSense+ v4.7.7 · Neobrutalism Edition</span>
         </footer>
     </div>
 
     <div class="toast" id="toast">URL copied to clipboard!</div>
 
-    <script src="/js/configure.js?v=4.7.6"></script>
+    <script src="/js/configure.js?v=4.7.7"></script>
 </body>
 </html>
