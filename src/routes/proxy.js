@@ -1192,7 +1192,7 @@ router.get('/sync-proxy', async (req, res) => {
                         pendingMkvPromise = waitForMkvRef(mkvKey, 8500);
                     }
                 } else {
-                    const mkvStarts = await waitForMkvRef(mkvKey, 8500);
+                    const mkvStarts = await waitForMkvRef(mkvKey, 14000);
                     if (mkvStarts && mkvStarts.length >= 12) {
                         effectiveRefKey = mkvKey;
                         preResolvedMkvStarts = mkvStarts;

@@ -1542,26 +1542,26 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
             // Always run lightweight (<1MB) ffprobe header check first so we learn exact videoFps & duration
             const probe = await ex.probeEmbeddedSubtitleTracks(f.url, authHeader);
             if (abortController.signal.aborted) return null;
-            warmForcedSignsInBackground(refKey, f.url, authHeader, probe, f.size);
+            const scheduleForced = () => warmForcedSignsInBackground(refKey, f.url, authHeader, probe, f.size);
             const candidateTracks = (probe.syncTracks && probe.syncTracks.length > 0)
                 ? probe.syncTracks.slice(0, 3)
                 : [probe.bestEnglish || probe.bestArabic || (probe.textStreams && probe.textStreams[0])].filter(Boolean);
-            const bitmapTracks = (probe.bitmapSyncTracks || []).slice(0, 3);
-            const skipHeavyScan = Boolean(job.hasExactTextRef && Number(f.size) > 14 * 1024 * 1024 * 1024);
-            if ((candidateTracks.length === 0 && bitmapTracks.length === 0) || skipHeavyScan) {
+            const bitmapTracks = (probe.bitmapSyncTracks || []).slice(0, 1);
+            if (candidateTracks.length === 0 && bitmapTracks.length === 0) {
+                scheduleForced();
                 const rescaled = await tryRescaleTextRefToVideoFps(refKey, probe, job, f.name, imdbId, season, episode);
                 if (rescaled) return rescaled;
                 mkvWarmMissCache.set(refKey, { ts: Date.now(), ttlMs: MKV_NO_TRACK_TTL_MS });
-                log('info', `[refSync] ${(candidateTracks.length === 0 && bitmapTracks.length === 0) ? 'no sub track' : 'skipped heavy Remux scan'} in ${f.name} (fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'}, dur=${probe.durationSec ? probe.durationSec.toFixed(0) : '?'}s)`);
+                log('info', `[refSync] no sub track in ${f.name} (fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'}, dur=${probe.durationSec ? probe.durationSec.toFixed(0) : '?'}s)`);
                 return null;
             }
             let lastCueCount = 0;
             for (const track of candidateTracks) {
                 if (abortController.signal.aborted) return null;
                 const srt = await ex.extractSparseTrackAsSrt(f.url, authHeader, track.index, probe.durationSec, {
-                    maxCuesPerWindow: 6,
-                    maxSpanSec: 20,
-                    windowTimeoutMs: 5000,
+                    maxCuesPerWindow: 10,
+                    maxSpanSec: 35,
+                    windowTimeoutMs: 6500,
                     signal: abortController.signal
                 });
                 if (abortController.signal.aborted) return null;
@@ -1571,6 +1571,7 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
                     await saveReferenceStarts(refKey, ivs, track.lang || 'und', f.name);
                     if (imdbId) recordRecentTitleRef(imdbId, season, episode, { refKey, refUrl: null });
                     log('info', `[refSync] warmed sparse MKV reference ${refKey} (${ivs.length} cues in ${Date.now() - t0}ms from ${f.name}, track=${track.lang || 'und'}#${track.index}, fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'})`);
+                    scheduleForced();
                     return ivs;
                 }
             }
@@ -1585,9 +1586,11 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
                     await saveReferenceStarts(refKey, ivs, track.lang || 'und', `${f.name} [${track.codec}]`);
                     if (imdbId) recordRecentTitleRef(imdbId, season, episode, { refKey, refUrl: null });
                     log('info', `[refSync] warmed sparse MKV bitmap reference ${refKey} (${ivs.length} cues in ${Date.now() - t0}ms from ${f.name}, track=${track.lang || 'und'}#${track.index} ${track.codec}, fps=${probe.videoFps ? probe.videoFps.toFixed(3) : '?'})`);
+                    scheduleForced();
                     return ivs;
                 }
             }
+            scheduleForced();
             const rescaledFallback = await tryRescaleTextRefToVideoFps(refKey, probe, job, f.name, imdbId, season, episode);
             if (rescaledFallback) return rescaledFallback;
             mkvWarmMissCache.set(refKey, { ts: Date.now(), ttlMs: MKV_NO_TRACK_TTL_MS });
@@ -1660,6 +1663,14 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
         const hashKey = `hash:${String(videoHash).toLowerCase()}`;
         const cachedStarts = await getReferenceStarts(hashKey);
         if (cachedStarts) {
+            if (mkvKey && !hasCachedSparseMkv && !skipWebdavWarm && (torboxApiKey || isOwner)) {
+                warmWebdavMkvReference(mkvKey, videoFilename, imdbId, season, episode, {
+                    textRefKey: hashKey,
+                    hasExactTextRef: true,
+                    torboxApiKey,
+                    isOwner
+                });
+            }
             return {
                 refKey: hashKey,
                 refUrl: null,
@@ -1686,9 +1697,19 @@ async function resolveReferenceForVideo({ imdbId, season, episode, contentType, 
         const bestHash = pickBestOsCandidate(hashEntries);
         if (bestHash) {
             const fmt = (bestHash.SubFormat || 'srt').toLowerCase();
+            const hashRefUrl = buildOsDirectUrl(bestHash.SubDownloadLink, fmt);
+            if (mkvKey && !hasCachedSparseMkv && !skipWebdavWarm && (torboxApiKey || isOwner)) {
+                warmWebdavMkvReference(mkvKey, videoFilename, imdbId, season, episode, {
+                    textRefKey: hashKey,
+                    textRefUrl: hashRefUrl || null,
+                    hasExactTextRef: true,
+                    torboxApiKey,
+                    isOwner
+                });
+            }
             return {
                 refKey: hashKey,
-                refUrl: buildOsDirectUrl(bestHash.SubDownloadLink, fmt),
+                refUrl: hashRefUrl,
                 refName: bestHash.SubFileName || bestHash.MovieReleaseName || 'videoHash',
                 exactOsIds,
                 hasCachedStarts: false,

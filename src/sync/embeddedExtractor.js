@@ -640,9 +640,9 @@ async function extractSparseTrackAsSrt(fileUrl, authHeader, streamIndex, duratio
 
     const baseFractions = dur >= 500 ? [0.08, 0.28, 0.50, 0.72, 0.90] : [0.15, 0.48, 0.78];
     const windowOpts = {
-        maxCues: opts.maxCuesPerWindow || 6,
-        maxSpanSec: opts.maxSpanSec || 20,
-        timeoutMs: opts.windowTimeoutMs || 5000,
+        maxCues: opts.maxCuesPerWindow || 10,
+        maxSpanSec: opts.maxSpanSec || 35,
+        timeoutMs: opts.windowTimeoutMs || 6500,
         signal
     };
 
@@ -677,8 +677,8 @@ async function extractSparseTrackAsSrt(fileUrl, authHeader, streamIndex, duratio
  * Sample bitmap subtitle (PGS / VobSub) packet timestamps from one seek window (zero OCR).
  */
 function sampleBitmapWindow(fileUrl, authHeader, streamIndex, codec, startSec, opts = {}) {
-    const spanSec = Math.max(15, Math.min(40, Math.floor(opts.spanSec || 30)));
-    const timeoutMs = opts.timeoutMs || 6500;
+    const spanSec = Math.max(15, Math.min(60, Math.floor(opts.spanSec || 35)));
+    const timeoutMs = opts.timeoutMs || 7500;
     const signal = opts.signal || null;
     const isPgs = /pgs/i.test(String(codec || ''));
     const minSize = isPgs ? 100 : 32;
@@ -761,12 +761,16 @@ async function extractSparseBitmapTrackIntervals(fileUrl, authHeader, track, dur
         });
     }
 
-    const collectWindows = async (fracs, timeoutMs) => {
+    const isLongMovie = dur >= 3600;
+    const primaryFracs = isLongMovie ? [0.18, 0.42, 0.61] : [0.10, 0.28, 0.50, 0.72, 0.88];
+    const primarySpan = opts.spanSec || (isLongMovie ? 40 : 30);
+    const primaryTimeout = opts.windowTimeoutMs || (isLongMovie ? 11500 : 8000);
+    const collectWindows = async (fracs, timeoutMs, spanOverride) => {
         const batches = await Promise.all(fracs.map((frac) => {
             if (signal && signal.aborted) return [];
             const startS = Math.max(15, Math.min(Math.floor(dur - 45), Math.floor(dur * frac)));
             return sampleBitmapWindow(fileUrl, authHeader, track.index, track.codec, startS, {
-                spanSec: opts.spanSec || 30, timeoutMs, signal
+                spanSec: spanOverride || primarySpan, timeoutMs, signal
             }).catch(() => []);
         }));
         return batches.flat();
@@ -784,9 +788,9 @@ async function extractSparseBitmapTrackIntervals(fileUrl, authHeader, track, dur
         return out;
     };
 
-    let merged = dedupeSort(await collectWindows([0.08, 0.28, 0.50, 0.72, 0.90], opts.windowTimeoutMs || 6500));
-    if (merged.length < 16 && !(signal && signal.aborted)) {
-        const extra = await collectWindows([0.18, 0.61, 0.81], 5500);
+    let merged = dedupeSort(await collectWindows(primaryFracs, primaryTimeout));
+    if (merged.length < 12 && !(signal && signal.aborted)) {
+        const extra = await collectWindows(isLongMovie ? [0.28, 0.72] : [0.18, 0.66], isLongMovie ? 7500 : 5500);
         merged = dedupeSort([...merged, ...extra]);
     }
     return merged;
