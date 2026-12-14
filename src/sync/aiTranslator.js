@@ -5,6 +5,7 @@ const { GoogleGenAI } = require('@google/genai');
 const { log } = require('../../src/utils');
 const { metaDb } = require('../infra/db');
 const { fetchTmdbTranslationContext, formatTmdbContextForPayload } = require('../utils/tmdbContext');
+const { fixPersianLetters, balanceArabicLines } = require('./arabicFixer');
 
 const DEFAULT_BATCH_SIZE = 85;
 const DEFAULT_CONTEXT_OVERLAP = 6;
@@ -298,7 +299,9 @@ function rebuildSubtitleBlocks(parsed, translatedMap, format = 'srt') {
     }
 
     for (const cue of parsed.cues) {
-        const translatedText = translatedMap.has(cue.id) ? translatedMap.get(cue.id) : cue.text;
+        const translatedText = translatedMap.has(cue.id)
+            ? balanceArabicLines(fixPersianLetters(translatedMap.get(cue.id)))
+            : cue.text;
         const lines = [];
         if (cue.prefix && cue.prefix.length > 0) {
             lines.push(...cue.prefix);

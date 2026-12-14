@@ -384,43 +384,43 @@ function findGlobalAlignment(subStarts, refStarts) {
 
             const scaleTieBreak = Math.abs(finalScale - 1.0) < 0.001 ? 1.5 : 0;
             const score = matched * 2 - medErr * 0.05 + scaleTieBreak;
-            if (!best || score > best.score) {
-                best = {
-                    mode: 'global',
-                    score,
-                    scaleFactor: finalScale,
-                    offsetMs: Math.round(finalOffset),
-                    matched,
-                    total: subStarts.length,
-                    inlierRatio,
-                    medianErrMs: Math.round(medErr),
-                    matchedSpanRatio: (isSparseRef && refStarts[refStarts.length - 1] > refStarts[0] && matchedMaxRef > matchedMinRef)
-                        ? (matchedMaxRef - matchedMinRef) / (refStarts[refStarts.length - 1] - refStarts[0])
-                        : 1.0
-                };
+            const cand = {
+                mode: 'global',
+                score,
+                scaleFactor: finalScale,
+                offsetMs: Math.round(finalOffset),
+                matched,
+                total: subStarts.length,
+                inlierRatio,
+                medianErrMs: Math.round(medErr),
+                matchedSpanRatio: (isSparseRef && refStarts[refStarts.length - 1] > refStarts[0] && matchedMaxRef > matchedMinRef)
+                    ? (matchedMaxRef - matchedMinRef) / (refStarts[refStarts.length - 1] - refStarts[0])
+                    : 1.0
+            };
+
+            if (Math.abs(cand.offsetMs) > 600000) continue;
+            const sparseLargeShiftOk = Math.abs(cand.offsetMs) <= 10000
+                ? true
+                : (cand.inlierRatio >= 0.80 && cand.medianErrMs <= 95) ||
+                  (cand.matched >= 16 && cand.inlierRatio >= 0.62 && cand.medianErrMs <= 95 && (cand.matchedSpanRatio || 0) >= 0.50);
+            const sparseScaleOk = Math.abs(cand.scaleFactor - 1.0) <= 0.005
+                ? ((cand.inlierRatio >= 0.62 && cand.medianErrMs <= 220) ||
+                   (cand.matched >= 15 && cand.inlierRatio >= 0.50 && cand.medianErrMs <= 180))
+                : ((cand.inlierRatio >= 0.75 && cand.medianErrMs <= 160) ||
+                   (cand.matched >= 16 && cand.inlierRatio >= 0.55 && cand.medianErrMs <= 220 && Math.abs(cand.offsetMs) <= 5000 && (cand.matchedSpanRatio || 0) >= 0.65));
+            const acceptable = isSparseRef
+                ? (cand.matched >= 12 && sparseScaleOk && (cand.matchedSpanRatio || 0) >= 0.40 && sparseLargeShiftOk)
+                : (isSparseSub
+                    ? (cand.matched >= 12 && cand.inlierRatio >= 0.62 && cand.medianErrMs <= 220 && sparseLargeShiftOk)
+                    : ((cand.matched >= 12 && cand.inlierRatio >= 0.25 && cand.medianErrMs <= 350) ||
+                       (cand.matched >= 35 && cand.inlierRatio >= 0.18 && cand.medianErrMs <= 300)));
+            if (!acceptable) continue;
+
+            if (!best || cand.score > best.score) {
+                best = cand;
             }
         }
     }
-
-    if (!best) return null;
-    if (Math.abs(best.offsetMs) > 600000) return null;
-    const isSparseRef = refStarts.length <= 60 && subStarts.length >= refStarts.length * 2;
-    const isSparseSub = subStarts.length <= 60 && refStarts.length >= subStarts.length * 2;
-    const sparseLargeShiftOk = Math.abs(best.offsetMs) <= 10000
-        ? true
-        : (best.inlierRatio >= 0.80 && best.medianErrMs <= 95) ||
-          (best.matched >= 16 && best.inlierRatio >= 0.62 && best.medianErrMs <= 95 && (best.matchedSpanRatio || 0) >= 0.50);
-    const sparseScaleOk = Math.abs(best.scaleFactor - 1.0) <= 0.005
-        ? (best.inlierRatio >= 0.62 && best.medianErrMs <= 220)
-        : ((best.inlierRatio >= 0.75 && best.medianErrMs <= 160) ||
-           (best.matched >= 16 && best.inlierRatio >= 0.55 && best.medianErrMs <= 220 && Math.abs(best.offsetMs) <= 5000 && (best.matchedSpanRatio || 0) >= 0.65));
-    const acceptable = isSparseRef
-        ? (best.matched >= 12 && sparseScaleOk && (best.matchedSpanRatio || 0) >= 0.40 && sparseLargeShiftOk)
-        : (isSparseSub
-            ? (best.matched >= 12 && best.inlierRatio >= 0.62 && best.medianErrMs <= 220 && sparseLargeShiftOk)
-            : ((best.matched >= 12 && best.inlierRatio >= 0.25 && best.medianErrMs <= 350) ||
-               (best.matched >= 35 && best.inlierRatio >= 0.18 && best.medianErrMs <= 300)));
-    if (!acceptable) return null;
 
     return best;
 }
@@ -1581,6 +1581,25 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
                 : [probe.bestEnglish || probe.bestArabic || (probe.textStreams && probe.textStreams[0])].filter(Boolean);
             const bitmapTracks = (probe.bitmapSyncTracks || []).slice(0, 1);
             if (candidateTracks.length === 0 && bitmapTracks.length === 0) {
+                if (process.env.ENABLE_AUDIO_VAD_SYNC !== 'false' && probe.durationSec >= 120) {
+                    try {
+                        const { extractAudioVadIntervals } = require('./audioVadSync');
+                        const vadIntervals = await extractAudioVadIntervals(f.url, authHeader, probe.durationSec, {
+                            fileSize: f.size || 0,
+                            signal: abortController.signal
+                        });
+                        if (abortController.signal.aborted) return null;
+                        if (vadIntervals.length >= 15) {
+                            await saveReferenceStarts(refKey, vadIntervals, 'aud', `${f.name} [vad-audio]`);
+                            if (imdbId) recordRecentTitleRef(imdbId, season, episode, { refKey, refUrl: null });
+                            log('info', `[refSync] warmed Silero VAD audio reference ${refKey} (${vadIntervals.length} speech anchors in ${Date.now() - t0}ms from ${f.name})`);
+                            scheduleForced();
+                            return vadIntervals;
+                        }
+                    } catch (vadErr) {
+                        log('debug', `[refSync] Silero VAD fallback skipped for ${f.name}: ${vadErr.message}`);
+                    }
+                }
                 scheduleForced();
                 const rescaled = await tryRescaleTextRefToVideoFps(refKey, probe, job, f.name, imdbId, season, episode);
                 if (rescaled) return rescaled;

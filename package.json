@@ -1,6 +1,6 @@
 {
   "name": "subsense-plus",
-  "version": "4.8.0",
+  "version": "4.9.0",
   "description": "SubSense+ \u2014 Smart Stremio & WuPlay subtitle aggregator with Commercial-Break Sync, TorBox embedded timing, Gemini AI translation with TMDB gender context, Bilingual subtitles, and Arabic RTL/Encoding repair.",
   "main": "server.js",
   "scripts": {
@@ -32,6 +32,7 @@
     "iconv-lite": "^0.7.1",
     "ioredis": "^6.0.0",
     "node-unrar-js": "^2.0.2",
+    "onnxruntime-web": "1.31.1",
     "parsium-media": "^1.1.0",
     "socks-proxy-agent": "^8.0.5",
     "subsrt-ts": "^2.1.2",

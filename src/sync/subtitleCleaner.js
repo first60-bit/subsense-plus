@@ -22,27 +22,144 @@ const SPAM_AD_PATTERNS = [
     /\bpress\s+play\.\s*subtitles?\s+appear/i,
     /اضغط\s+تشغيل\.\s*تظهر\s+الترجمات/i,
     /أكثر\s+من\s+200\s+لغة.*تطبيق\s+واحد/i,
-    /تقييم\s+الترجمة\s+في/i
+    /تقييم\s+الترجمة\s+في/i,
+    /\b(?:store|www)\.wyzie\.io\b/i,
+    /you['’]re\s+on\s+the\s+free\s+plan\..{0,160}unlock\s+every\s+source/i,
+    /^ادعمنا\s+وكن\s+عضو[اي]?\s*vip\b/i,
+    /\byts\.(?:mx|bz|am|lt|ag|rs|do|pm|ms)\b/i,
+    /(?:الموقع\s+الرسمي\s+لافلام|موقع\s+افلام)\s+yify/i,
+    /\bdigi\s*movies\b/i,
+    /\btvsubtitles\.net\b/i,
+    /\bpodnapisi\.net\b/i,
+    /\b(?:https?:\/\/)?(?:t\.me|telegram\.me)\/[A-Za-z0-9_]{3,}/i,
+    /\b(?:www\.)?(?:fb|facebook|instagram|twitter|x)\.com\/[A-Za-z0-9_.-]{2,}/i
 ];
 
-function isSpamCue(text) {
-    if (!text) return false;
-    const plain = String(text).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const ARABIC_STOP = '(?:هذه|هذا|هذي|ذلك|تلك|هؤلاء|كل|بعض|غير|من|في|فى|على|عن|الى|ما|لا|لم|لن|هي|هو|انا|انت|نحن|هم|الرسال\\S*|الكلام|النص\\S*|الكتاب|الجمل\\S*|الكلم\\S*|اللغ\\S*|لاحقا|غدا|الان|اليوم|قريبا)(?:\\s|$)';
+const LATIN_STOP = '(?:the|a|an|this|that|these|those|my|your|his|her|our|their|me|you|him|us|them|someone|somebody|anyone|nobody|people|experts|hand|default|force|accident|mistake|god|nature|machine|tomorrow|tonight|today)\\b';
+
+const EDGE_CREDIT_LINE_RE = [
+    new RegExp('^(?:تمت\\s+)?(?:ال)?ترجم[ةه](?:\\s+و(?:تعديل|تدقيق|مزامن[ةه]|اعداد))?\\s*(?:بواسط[ةه]|من\\s+قبل)?\\s*[:：]'),
+    new RegExp('^(?:تمت\\s+)?(?:ال)?ترجم[ةه]\\s+(?:بواسط[ةه]|من\\s+قبل)\\s+(?!' + ARABIC_STOP + ')'),
+    new RegExp('^(?:تعديل|تدقيق|مزامن[ةه]|ضبط\\s+التوقيت|اعداد|توقيت)\\s*(?:و(?:تعديل|تدقيق|مزامن[ةه]|ترجم[ةه]))?\\s*(?:بواسط[ةه])?\\s*[:：]'),
+    /^(?:تابعونا|للمزيد\s+من\s+الترجمات|صفحتنا\s+على|قناتنا\s+على|حسابنا\s+على|مشاهدة\s+ممتع[ةه])(?=$|[\s:：.!؟،,])/,
+    /^@[A-Za-z0-9_.]{3,30}$/,
+    new RegExp('^(?:subtitles?|translated|synced?|resync(?:ed)?|ripped|corrected|timing|captioned|encoded?)\\s+(?:(?:and|&)\\s+\\w+\\s+)?by\\s*[:：]?\\s*(?!' + LATIN_STOP + ')', 'i'),
+    /^(?:sync|timing|captions?)\s*(?:and|&)\s*(?:corrections?|subtitles?)\s*by\b/i
+];
+
+function plainText(line) {
+    return String(line || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\{[^{}]*\}/g, ' ')
+        .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+        .replace(/[\u064B-\u065F\u0670]/g, '')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function parseStartSec(timeLine) {
+    const m = String(timeLine || '').match(/(?:(\d{1,2}):)?(\d{2}):(\d{2})[,.](\d{3})/);
+    if (!m) return NaN;
+    return (parseInt(m[1] || '0', 10) * 3600) + (parseInt(m[2], 10) * 60) + parseInt(m[3], 10) + (parseInt(m[4], 10) / 1000);
+}
+
+function isSpamLine(line) {
+    const plain = plainText(line);
     if (!plain || plain.length > 260) return false;
     return SPAM_AD_PATTERNS.some((re) => re.test(plain));
 }
 
+function isSpamCue(text) {
+    return isSpamLine(text);
+}
+
+function isEdgeCreditLine(plain) {
+    if (!plain || plain.length > 160) return false;
+    return EDGE_CREDIT_LINE_RE.some((re) => re.test(plain));
+}
+
+function isCreditHeading(plain) {
+    return /[:：]$|^[:：]/.test(plain)
+        || /^(?:تمت\s+)?(?:ال)?ترجم[ةه](?:\s*و\s*\S+)*$/.test(plain)
+        || /^(?:ripped|synced?|translated|subtitles?)\s+(?:(?:and|&)\s+\w+\s+)?by\s*[:：]?$/i.test(plain);
+}
+
+function cleanCueLines(cue, isEdgeWindow) {
+    const rawLines = String(cue.text || '').split('\n');
+    const kept = [];
+    let expectHeadingName = false;
+    let changed = false;
+
+    for (const rawLine of rawLines) {
+        const plain = plainText(rawLine);
+        if (!plain) {
+            kept.push(rawLine);
+            continue;
+        }
+        if (isSpamLine(rawLine)) {
+            changed = true;
+            expectHeadingName = false;
+            continue;
+        }
+        if (isEdgeWindow) {
+            if (expectHeadingName) {
+                expectHeadingName = false;
+                if (plain.length <= 40 && plain.split(/\s+/).length <= 4 && !/[.?!؟…،,]/.test(plain)) {
+                    changed = true;
+                    continue;
+                }
+            }
+            if (isEdgeCreditLine(plain)) {
+                changed = true;
+                expectHeadingName = isCreditHeading(plain);
+                continue;
+            }
+        }
+        expectHeadingName = false;
+        kept.push(rawLine);
+    }
+
+    while (kept.length > 0 && !kept[0].trim()) kept.shift();
+    while (kept.length > 0 && !kept[kept.length - 1].trim()) kept.pop();
+
+    const hasVisible = kept.some(l => plainText(l).length > 0);
+    return { text: hasVisible ? kept.join('\n') : '', changed };
+}
+
 /**
- * Remove promotional/spam watermark cues (osdb.link, opensubtitles.org banners, etc.)
- * from SRT/VTT subtitles while preserving cue numbering cleanly.
+ * Remove promotional/spam watermark cues and edge-window translator credits
+ * from SRT/VTT subtitles while preserving mixed dialogue lines and cue numbering.
+ * Edge credit patterns adapted from 0-nj/SubSyncer (MIT License).
  */
 function cleanSubtitleAds(content, format = 'srt') {
     if (!content || typeof content !== 'string') return content;
     const parsed = parseSubtitleBlocks(content, format);
     if (!parsed.cues || parsed.cues.length <= 10) return content;
 
-    const filtered = parsed.cues.filter((c) => !isSpamCue(c.text));
-    if (filtered.length === parsed.cues.length || filtered.length < 5) {
+    let maxStartSec = 0;
+    const startSecs = parsed.cues.map((c) => {
+        const s = parseStartSec(c.timeLine);
+        if (Number.isFinite(s) && s > maxStartSec) maxStartSec = s;
+        return s;
+    });
+    const hasEdgeRuntime = maxStartSec >= 300;
+
+    const filtered = [];
+    let anyChanged = false;
+    for (let i = 0; i < parsed.cues.length; i++) {
+        const c = parsed.cues[i];
+        const s = startSecs[i];
+        const isEdge = hasEdgeRuntime && Number.isFinite(s) && (s <= 150 || s >= maxStartSec - 240);
+        const { text, changed } = cleanCueLines(c, isEdge);
+        if (changed) anyChanged = true;
+        if (text) {
+            filtered.push(changed ? { ...c, text } : c);
+        }
+    }
+
+    if (!anyChanged || filtered.length < 5) {
         return content;
     }
 
