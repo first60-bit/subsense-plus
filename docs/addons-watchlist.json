@@ -11,8 +11,8 @@
       "manifest_url": "https://subtitlesync.stream/manifest.json",
       "github_repo": "AleksaB98/subtitle-sync",
       "state": {
-        "last_checked_at": "2026-12-13T12:25:14.215Z",
-        "manifest_version": "2.27.5",
+        "last_checked_at": "2026-12-14T16:28:03.869Z",
+        "manifest_version": "2.27.6",
         "manifest_description_hash": "eebec6e61304",
         "manifest_description_preview": "Subtitle Sync finds subtitles in your language and times them to the exact file you are playing. It works in Stremio, Nuvio and other apps that load Stremio addons. Subtitles come ",
         "github_latest_tag": null,
@@ -94,7 +94,7 @@
       "category": "sync",
       "directory_url": "https://stremio-addons.net/addons/subsyncer",
       "manifest_url": "https://subsyncer.wixct.cc/manifest.json",
-      "github_repo": null,
+      "github_repo": "0-nj/SubSyncer",
       "state": {
         "last_checked_at": "2026-12-12T11:22:34.187Z",
         "manifest_version": "1.7.99",

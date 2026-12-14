@@ -1522,7 +1522,7 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
         try {
             if (!job.torboxApiKey && !job.isOwner) return null;
             // Brief yield so the video player fills its initial startup buffer without delaying TorBox/AI sync
-            await new Promise((r) => setTimeout(r, job.torboxApiKey ? 150 : 350));
+            await new Promise((r) => setTimeout(r, job.torboxApiKey ? 100 : 120));
             if (abortController.signal.aborted) return null;
             const ex = require('./embeddedExtractor');
             let f = null;
@@ -1538,6 +1538,39 @@ function warmWebdavMkvReference(refKey, videoFilename, imdbId, season, episode, 
             if (!f || f.score < 700) {
                 mkvWarmMissCache.set(refKey, { ts: Date.now(), ttlMs: MKV_NOT_FOUND_TTL_MS });
                 return null;
+            }
+            // Fast Matroska Cues index path (0.2s-0.7s, no ffmpeg decoding required)
+            if (/\.(mkv|webm)(?:\?|$)/i.test(f.name || f.url)) {
+                try {
+                    const { readMkvIndexedSubtitles } = require('./mkvCuesReader');
+                    const indexed = await readMkvIndexedSubtitles(f.url, {
+                        authHeader,
+                        signal: abortController.signal,
+                        timeoutMs: 8000
+                    });
+                    if (abortController.signal.aborted) return null;
+                    if (indexed && Array.isArray(indexed.intervals) && indexed.intervals.length >= 50) {
+                        await saveReferenceStarts(
+                            refKey,
+                            indexed.intervals,
+                            indexed.language || 'und',
+                            `${f.name} [mkv-cues:${indexed.codec}]`
+                        );
+                        if (imdbId) recordRecentTitleRef(imdbId, season, episode, { refKey, refUrl: null });
+                        log('info', `[refSync] warmed fast MKV Cues reference ${refKey} (${indexed.intervals.length} cues in ${Date.now() - t0}ms, ${(indexed.bytesRead / 1024).toFixed(0)}KB from ${f.name}, track=${indexed.language || 'und'}#${indexed.order} ${indexed.codec}, fps=${indexed.fps ? indexed.fps.toFixed(3) : '?'})`);
+                        if (indexed.hasForcedTextTrack) {
+                            setImmediate(async () => {
+                                try {
+                                    const bgProbe = await ex.probeEmbeddedSubtitleTracks(f.url, authHeader);
+                                    warmForcedSignsInBackground(refKey, f.url, authHeader, bgProbe, f.size);
+                                } catch (_) {}
+                            });
+                        }
+                        return indexed.intervals;
+                    }
+                } catch (cuesErr) {
+                    log('debug', `[refSync] MKV Cues fast path skipped for ${f.name}: ${cuesErr.message}`);
+                }
             }
             // Always run lightweight (<1MB) ffprobe header check first so we learn exact videoFps & duration
             const probe = await ex.probeEmbeddedSubtitleTracks(f.url, authHeader);
