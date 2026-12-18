@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "docker_repo": "JigSawFr/aiometadata-docker",
+  "upstream_repo": "cedya77/aiometadata",
+  "last_seen_tag": "v4.3.2",
+  "last_seen_published_at": "2026-12-16T01:58:34Z",
+  "last_checked_at": "2026-12-18T19:35:00Z"
+}
