@@ -9,7 +9,7 @@ const packageJson = require('./package.json');
  */
 function generateDescription(config = {}) {
     if (!config.languages || config.languages.length === 0) {
-        return 'SubSense+ — Smart subtitle aggregator with commercial-break & TorBox sync, TMDB/TVDB/IMDb/Kitsu support, Gemini AI + Bilingual subtitles, Arabic RTL/encoding repair, OpenSubtitles V3, TheSubtitleDB, SubSource, SubDL & Moviesubtitles.';
+        return `SubSense+ v${packageJson.version} — Smart subtitle aggregator with commercial-break & TorBox sync, TMDB/TVDB/IMDb/Kitsu support, Gemini AI + Bilingual subtitles, Arabic RTL/encoding repair, OpenSubtitles V3, TheSubtitleDB, SubSource, SubDL & Moviesubtitles.`;
     }
     
     const languageNames = config.languages.map(code => getLanguageName(code)).filter(Boolean);
@@ -36,7 +36,7 @@ function generateManifest(config = {}) {
     log('debug', `Generating manifest with description: "${description}"`);
 
     return {
-        id: 'com.subsenseplus.addon',
+        id: 'com.subsense.nepiraw',
         version: packageJson.version,
         name: 'SubSense+',
         description: description,
@@ -49,6 +49,10 @@ function generateManifest(config = {}) {
         behaviorHints: {
             configurable: true,
             configurationRequired: true
+        },
+        stremioAddonsConfig: {
+            issuer: "https://stremio-addons.net",
+            signature: "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..pmX6-Us-_CaFGZCKNO38jQ.wTEgzMJqpu2e3qWqu6owfUHpEkc0lhIFMVoD8kRD8CH5T5SPU-_T4H4KsWFFTbjjkJ6EqMPxVgOm5P5rzaAo5J6Pn1G39uqjq9tBldlPB35twNcZo0Kd4N5CRS56dvX1.C3YXad-rIEz7ZvMW9PZPnQ"
         }
     };
 }
