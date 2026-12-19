@@ -137,6 +137,7 @@ class OpenSubtitlesProvider extends BaseProvider {
                 releaseName: entry.MovieReleaseName || '',
                 fileName: entry.SubFileName || null,
                 hearingImpaired: entry.SubHearingImpaired === '1',
+                autoTranslated: entry.SubAutoTranslation === '1' || entry.SubAutoTranslation === 1 || entry.SubAutoTranslation === true,
                 rating: entry.SubRating !== '0.0' ? parseFloat(entry.SubRating) : null,
                 downloadCount: parseInt(entry.SubDownloadsCnt) || null,
                 display: langEntry ? langEntry.name : getDisplayName(iso639),
@@ -183,6 +184,7 @@ class OpenSubtitlesProvider extends BaseProvider {
                 releaseName: relName,
                 fileName: fName,
                 hearingImpaired: isHi,
+                autoTranslated: Boolean(item.ai_translated || item.machine_translated || item.autoTranslated),
                 display: langEntry ? langEntry.name : getDisplayName(alpha2),
                 format: 'srt',
                 needsConversion: false

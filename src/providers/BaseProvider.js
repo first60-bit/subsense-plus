@@ -110,6 +110,7 @@ class SubtitleResult {
         fileName = null, // Original subtitle filename
         releases = [],   // All release names for multi-candidate matching (Wyzie releases[])
         hearingImpaired = false,
+        autoTranslated = false,
         rating = null,
         downloadCount = null,
         display = '',    // Display name (e.g., 'English', 'French')
@@ -129,6 +130,7 @@ class SubtitleResult {
         this.fileName = fileName;
         this.releases = releases;
         this.hearingImpaired = hearingImpaired;
+        this.autoTranslated = Boolean(autoTranslated);
         this.rating = rating;
         this.downloadCount = downloadCount;
         this.display = display;

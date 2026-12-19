@@ -10,6 +10,7 @@ const { filterDeadSubtitles } = require('../cache/deadSubtitles');
 const metrics = require('../infra/metrics');
 const { prioritizeByLanguage, buildEntries, wrapSyncProxy, registerAutoFallbacks } = require('../utils/format');
 const { resolveReferenceForVideo, getSubtitleReleaseTier, recordRecentTitleRef, normMkvRefKey, getReferenceStarts } = require('../sync/referenceSync');
+const { resolveAioPlayedFile } = require('../sync/aioStreamsLogs');
 const { getCustomSubtitles, isEmbeddedExtractionConfigured, triggerEmbeddedExtraction, getExtractionJob } = require('../sync/embeddedExtractor');
 const { sameLanguage, getLanguageName } = require('../languages');
 const { adaptForMatcher } = require('../utils/mediaParser');
@@ -29,6 +30,8 @@ try {
 const STREMIO_UA_RE = /stremio|com\.stremio|libmpv/i;
 const OS_DIRECT_URL_RE = /^https?:\/\/dl\.opensubtitles\.org\//;
 const OS_PROXIED_URL_RE = /\/api\/subtitle\/(?:vtt|srt|ass)\/(https?:\/\/dl\.opensubtitles\.org\/[^\s]+)/;
+const WYZIE_FG_CAP_MS = parseInt(process.env.WYZIE_FG_CAP_MS, 10) || 1500;
+const REQUEST_TARGET_BUDGET_MS = parseInt(process.env.REQUEST_TARGET_BUDGET_MS, 10) || 5000;
 
 function isStremioClient(userAgent) {
     return STREMIO_UA_RE.test(userAgent || '');
@@ -101,9 +104,9 @@ async function handleSubtitlesRequest(args, parsedConfig) {
     }
     const languages = parsedConfig.languages || [];
     const userAgent = parsedConfig._userAgent || '';
-    const filename = (args.extra && args.extra.filename) || null;
-    const videoHash = (args.extra && args.extra.videoHash) || null;
-    const videoSize = (args.extra && args.extra.videoSize) || null;
+    let filename = (args.extra && args.extra.filename) || null;
+    let videoHash = (args.extra && args.extra.videoHash) || null;
+    let videoSize = (args.extra && args.extra.videoSize) || null;
     // Keys: user-supplied from their encrypted config only.
     // Server .env keys are INTERNAL-ONLY (prewarm, WebDAV, audio transcription, admin translate).
     // External users who provide no key simply get no results for that provider.
@@ -111,6 +114,14 @@ async function handleSubtitlesRequest(args, parsedConfig) {
     const isOwner = parsedConfig._isInternalRequest === true || Boolean(parsedConfig.userId && ownerSessions.has(String(parsedConfig.userId).trim()));
     const userAutoSync = parsedConfig.autoSync !== false;
     const syncEnabled = process.env.ENABLE_SUBTITLE_SYNC !== 'false' && userAutoSync;
+    if (isOwner && !parsedConfig._isInternalRequest && syncEnabled && filename) {
+        const aioResolved = await resolveAioPlayedFile({ filename, videoHash, videoSize }).catch(() => null);
+        if (aioResolved && aioResolved.overridden) {
+            filename = aioResolved.filename;
+            videoHash = null;
+            videoSize = null;
+        }
+    }
     const refPromise = syncEnabled
         ? resolveReferenceForVideo({
             imdbId: parsed.imdbId,
@@ -226,7 +237,38 @@ async function handleSubtitlesRequest(args, parsedConfig) {
         }, { dedupeKey: cacheKey });
 
         const { formatted, languageMatch } = buildFormatted(result.subtitles, languages, 0, { keepAss: parsedConfig.keepAss });
-        const validated = await validateWyzieUrls(formatted);
+        const wyzieBudgetMs = Math.max(0, Math.min(WYZIE_FG_CAP_MS, REQUEST_TARGET_BUDGET_MS - (Date.now() - startedAt)));
+        const validatePromise = validateWyzieUrls(formatted).catch(() => formatted);
+
+        let validated = formatted;
+        let timedOutValidation = true;
+        if (wyzieBudgetMs > 0) {
+            const TIMEOUT_SENTINEL = Symbol('wyzie-fg-timeout');
+            let timer = null;
+            try {
+                const raced = await Promise.race([
+                    validatePromise,
+                    new Promise((resolve) => { timer = setTimeout(() => resolve(TIMEOUT_SENTINEL), wyzieBudgetMs); })
+                ]);
+                if (raced !== TIMEOUT_SENTINEL) {
+                    validated = raced;
+                    timedOutValidation = false;
+                }
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        }
+
+        if (timedOutValidation) {
+            validatePromise.then((bgValidated) => {
+                if (Array.isArray(bgValidated) && bgValidated.length < formatted.length) {
+                    l1.set(cacheKey, bgValidated).catch(() => {});
+                    l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(bgValidated), bgValidated, { keyed: hasProviderKeys })
+                        .catch(() => {});
+                    log('info', `[handler] bg-validate ${reqTag(parsed, languages)} -> ${bgValidated.length}/${formatted.length} subs`);
+                }
+            }).catch(() => {});
+        }
 
         l1.set(cacheKey, validated).catch(() => {});
         l2.set(parsed.imdbId, parsed.season, parsed.episode, uniqueLangs(validated), validated, { keyed: hasProviderKeys })
@@ -368,6 +410,18 @@ async function getCacheStats() {
 /**
  * SubSense+ : Wrap subtitle URLs through the sync proxy for auto timing adjustment & Arabic RTL fix.
  */
+function resolveEffectiveFilename(filename, ref) {
+    if (isRealFilename(filename)) {
+        const p = adaptForMatcher(filename);
+        if (p && (p.group || (p.sources && p.sources.length > 0))) return filename;
+    }
+    if (ref && ref.refName) {
+        const cand = String(ref.refName).replace(/\s*\[[^\]]+\]\s*$/, '').trim();
+        if (isRealFilename(cand)) return cand;
+    }
+    return filename;
+}
+
 function badgeForSubtitle(sub, { isExactHash, releaseTier, hasRef, hasVerifiedVideoRef, isSeasonPack, hasFileInfo }) {
     if (isExactHash) return '\ud83d\udfe2'; // green: exact videoHash match
     if (hasVerifiedVideoRef && !isSeasonPack) return '\ud83d\udfe2'; // green: verified against MKV embedded timing or videoHash
@@ -390,9 +444,10 @@ function formatTvLangDisplay(sub, badge) {
 function applySyncProxy(subtitles, opts = {}) {
     if (process.env.ENABLE_SUBTITLE_SYNC === 'false') return subtitles;
     const { videoFilename = null, videoHash = null, contentType = 'series', ref = null } = opts;
-    const hasFilename = isRealFilename(videoFilename);
+    const effectiveVideoName = resolveEffectiveFilename(videoFilename, ref);
+    const hasFilename = isRealFilename(effectiveVideoName);
     const hasFileInfo = hasFilename || !!videoHash;
-    const videoParsed = hasFilename ? adaptForMatcher(videoFilename) : null;
+    const videoParsed = hasFilename ? adaptForMatcher(effectiveVideoName) : null;
     const exactOsIds = (ref && ref.exactOsIds) || null;
     const hasRef = !!(ref && (ref.hasCachedStarts || ref.refUrl));
     const hasVerifiedVideoRef = !!(ref && (ref.fromMkv || ref.fromHash));
@@ -430,17 +485,17 @@ function applySyncProxy(subtitles, opts = {}) {
         }
 
         const relTitle = cleanSub.fileName || cleanSub.releaseName || 'Auto';
-        let finalLang = isAutoBest ? `Arabic · \u2b50 AUTO · ${badge} ${sub.label || relTitle}` : tvLang;
-        let finalLabel = isAutoBest ? `\u2b50 AUTO · ${badge} ${sub.label || relTitle}` : newLabel;
+        let finalLang = isAutoBest ? `Arabic · #1 \u2b50 AUTO · ${badge} ${sub.label || relTitle}` : tvLang;
+        let finalLabel = isAutoBest ? `#1 \u2b50 AUTO · ${badge} ${sub.label || relTitle}` : newLabel;
         if (isAi && isBi) {
             finalLang = `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Gemini AI · [SRT] · ${relTitle}`;
             finalLabel = `\ud83d\udfe4 Bilingual (Gemini AI) · [SRT] · ${relTitle}`;
         } else if (isAi) {
             finalLang = isAutoBest
-                ? `Arabic · \u2b50 AUTO · \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`
+                ? `Arabic · #1 \u2b50 AUTO · \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`
                 : `Arabic · \ud83d\udfe3 \ud83e\udd16 Gemini AI · [SRT] · ${relTitle}`;
             finalLabel = isAutoBest
-                ? `\u2b50 AUTO · Gemini AI · [SRT] · ${relTitle}`
+                ? `#1 \u2b50 AUTO · Gemini AI · [SRT] · ${relTitle}`
                 : `\ud83d\udfe3 Gemini AI · [SRT] · ${relTitle}`;
         } else if (isBi) {
             finalLang = `Arabic · \ud83d\udfe4 \ud83c\udf10 +EN Bilingual · [SRT] · ${relTitle}`;
@@ -656,7 +711,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     const others = [];
     for (const s of subs) {
         if (!s || isWrongEpisodeSub(s)) continue;
-        const isExtAi = EXTERNAL_AI_RE.test(`${s.fileName || ''} ${s.releaseName || ''} ${s.label || ''}`);
+        const isExtAi = Boolean(s.autoTranslated || s.ai) || EXTERNAL_AI_RE.test(`${s.fileName || ''} ${s.releaseName || ''} ${s.label || ''}`);
         if (hideExtAi && isExtAi) continue;
         if (s.lang && sameLanguage('ara', s.lang)) {
             if (isExtAi) arExtAi.push(s);
@@ -666,8 +721,9 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
         }
     }
 
-    const hasFilename = isRealFilename(filename);
-    const videoParsed = hasFilename ? adaptForMatcher(filename) : null;
+    const effectiveName = resolveEffectiveFilename(filename, ref);
+    const hasFilename = isRealFilename(effectiveName);
+    const videoParsed = hasFilename ? adaptForMatcher(effectiveName) : null;
     const exactOsIds = (ref && ref.exactOsIds) || null;
     const hasRef = Boolean(ref && (ref.hasCachedStarts || ref.refUrl));
     const multiEpRe = /\b(?:\d+x\d+\s*[-+&]\s*\d+|s\d{1,2}e\d{1,3}\s*[-+&]\s*e?\d{1,3}|complete|season[\s._-]?\d+)\b/i;
@@ -677,7 +733,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
         const nameBlob = `${s.fileName || ''} ${s.releaseName || ''}`;
         const isExact = !!(exactOsIds && s.id && exactOsIds.has(s.id));
         const tier = videoParsed ? getSubtitleReleaseTier(s, videoParsed, parsed.type || 'series') : 0;
-        const cut = hasFilename ? scoreCutCompatibility(filename, nameBlob) * 4 : 0;
+        const cut = hasFilename ? scoreCutCompatibility(effectiveName, nameBlob) * 4 : 0;
         const isMulti = multiEpRe.test(nameBlob);
         const isSeasonOnlyPack = /\bS\d{1,2}(?![\s._-]?E\d)\b/i.test(nameBlob);
         const isHi = Boolean(s.isHI || /[\s._-](?:HI|SDH|CC)(?:[\s._-]|$)/i.test(`${nameBlob} ${s.label || ''}`));
@@ -695,7 +751,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
     if (rankedArHuman.length > 0) {
         const topHuman = rankedArHuman[0];
         const topName = `${topHuman.fileName || ''} ${topHuman.releaseName || ''}`;
-        const topCut = hasFilename ? scoreCutCompatibility(filename, topName) : 0;
+        const topCut = hasFilename ? scoreCutCompatibility(effectiveName, topName) : 0;
         const aiIdx = remainingExtra.findIndex(e => e._aiTranslate && !e._bilingual);
         if (topCut <= -30 && !hasRef && aiIdx !== -1) {
             const [aiTrack] = remainingExtra.splice(aiIdx, 1);
@@ -704,7 +760,7 @@ async function maybeInjectExtraTracks(subs, ctx, ref) {
             const autoFallbacks = rankedArHuman
                 .slice(1)
                 .filter((c) => c && c.url && c.url !== topHuman.url && !c.url.startsWith('http://127.0.0.1:11470') && !c.url.includes('/sync-proxy') && !/\.ass$|\?fmt=ass/i.test(c.url))
-                .slice(0, 4)
+                .slice(0, 8)
                 .map((c) => ({ url: c.url, subfile: c.fileName || c.releaseName || '' }));
             rankedArHuman[0] = { ...topHuman, _isAutoBest: true, _autoFallbacks: autoFallbacks };
         }
@@ -822,6 +878,7 @@ async function finalizeSubtitlesResponse(subtitles, ctx) {
         if (cachedMkv && cachedMkv.starts && cachedMkv.starts.length >= 12) {
             ref = {
                 ...(ref || { refKey: mkvKey, refUrl: null, exactOsIds: new Set(), hasCachedStarts: true, fromHash: false }),
+                refName: cachedMkv.sourceName || (ref && ref.refName) || null,
                 fromMkv: true
             };
         }

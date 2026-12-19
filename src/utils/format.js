@@ -132,6 +132,7 @@ function buildEntries(subtitles, opts = {}) {
         if (declared === 'forced') meta.x = 1;
         if (sub.trackName) meta.t = sub.trackName;
         if (sub.subdlToken) meta.k = sub.subdlToken;
+        if (sub.autoTranslated) meta.ai = 1;
 
         const emit = (fmt, url) => out.push({ url, lang, source, f: (fmt || 'srt').toLowerCase(), ...meta });
 
@@ -180,6 +181,7 @@ function renderEntries(entries) {
         if (entry.n) out.fileName = entry.n;
         if (entry.r) out.releaseName = entry.r;
         if (entry.R) out.releases = entry.R;
+        if (entry.ai) out.autoTranslated = true;
         return out;
     });
 }

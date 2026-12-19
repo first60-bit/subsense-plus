@@ -45,13 +45,20 @@ const EDGE_CREDIT_LINE_RE = [
     /^(?:تابعونا|للمزيد\s+من\s+الترجمات|صفحتنا\s+على|قناتنا\s+على|حسابنا\s+على|مشاهدة\s+ممتع[ةه])(?=$|[\s:：.!؟،,])/,
     /^@[A-Za-z0-9_.]{3,30}$/,
     new RegExp('^(?:subtitles?|translated|synced?|resync(?:ed)?|ripped|corrected|timing|captioned|encoded?)\\s+(?:(?:and|&)\\s+\\w+\\s+)?by\\s*[:：]?\\s*(?!' + LATIN_STOP + ')', 'i'),
-    /^(?:sync|timing|captions?)\s*(?:and|&)\s*(?:corrections?|subtitles?)\s*by\b/i
+    /^(?:sync|timing|captions?)\s*(?:and|&)\s*(?:corrections?|subtitles?)\s*by\b/i,
+    // Reversed RTL Arabic credit ("hash137 هاشم :ترجمة", "بيوري - CAPA :ترجمة")
+    /^(?=.{0,60}$)[^:：.?!؟\n]{2,40}?\s*[:：]\s*(?:ال)?ترجم[ةه](?:\s*و\s*(?:ال)?(?:تدقيق|تعديل|مراجع[ةه]|توقيت))?$/,
+    // Language-prefixed credit ("::. Persian translation: Morteza Raki .::", "Arabic subtitles by: X")
+    /^[\s:：.=~*|-]*\p{L}+\s+(?:translation|subtitles?|subtitled|translated)(?:\s+by)?\s*[:：]\s*[^\s.:：][^.?!؟]{0,40}?[\s:：.=~*|-]*$/iu,
+    // Edge presenter/card line
+    /^(?:proudly\s+)?presents?$|^brings\s+you$|^in\s+association\s+with$|^يقدم(?:ون)?(?:\s+لكم)?$/i
 ];
 
 function plainText(line) {
     return String(line || '')
         .replace(/<[^>]+>/g, ' ')
         .replace(/\{[^{}]*\}/g, ' ')
+        .replace(/^(?:[ \t]*\\[Nn])+/gm, '')
         .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
         .replace(/[\u064B-\u065F\u0670]/g, '')
         .replace(/[أإآ]/g, 'ا')
@@ -80,6 +87,29 @@ function isEdgeCreditLine(plain) {
     return EDGE_CREDIT_LINE_RE.some((re) => re.test(plain));
 }
 
+function isProtectedCaption(plain) {
+    if (!plain) return false;
+    if (/^[♪♫🎵🎶]|[♪♫🎵🎶]$/u.test(plain)) return true;
+    if (/^[\[(][^\]()]{1,90}[\])]$/.test(plain)) {
+        return !/(?:ترجمة|تعديل|توقيت|مزامن|subtitles?|translated|synced?|\bby\b|@|https?:|\.com|\.org|\.net)/i.test(plain);
+    }
+    return false;
+}
+
+const QUOTED_SPEECH_PARTICLE_RE = /(?:^|\s)(?:ان|إن|انه|أنه|انها|أنها|هذا|هذه|ذلك|تلك|هنا|هناك|لا|لم|لن|ما|هل|كيف|لماذا|ماذا|من|في|على|الى|إلى|is|are|was|were|the|this|that|it|he|she|we|they|you|not|don't|can't)(?:\s|$)/i;
+
+function isSafeHeadingFollowerName(plain) {
+    if (!plain || plain.length > 45) return false;
+    const quoted = /^["“«]([^"“”«»]{2,45})["”»]$/.exec(plain);
+    if (quoted) {
+        const inner = quoted[1].trim();
+        if (inner.split(/\s+/).length > 3) return false;
+        if (/[.?!؟…،,]/.test(inner) || QUOTED_SPEECH_PARTICLE_RE.test(inner)) return false;
+        return true;
+    }
+    return plain.split(/\s+/).length <= 4 && !/[.?!؟…،,]/.test(plain);
+}
+
 function isCreditHeading(plain) {
     return /[:：]$|^[:：]/.test(plain)
         || /^(?:تمت\s+)?(?:ال)?ترجم[ةه](?:\s*و\s*\S+)*$/.test(plain)
@@ -103,10 +133,15 @@ function cleanCueLines(cue, isEdgeWindow) {
             expectHeadingName = false;
             continue;
         }
+        if (isProtectedCaption(plain)) {
+            expectHeadingName = false;
+            kept.push(rawLine);
+            continue;
+        }
         if (isEdgeWindow) {
             if (expectHeadingName) {
                 expectHeadingName = false;
-                if (plain.length <= 40 && plain.split(/\s+/).length <= 4 && !/[.?!؟…،,]/.test(plain)) {
+                if (isSafeHeadingFollowerName(plain)) {
                     changed = true;
                     continue;
                 }
@@ -114,6 +149,11 @@ function cleanCueLines(cue, isEdgeWindow) {
             if (isEdgeCreditLine(plain)) {
                 changed = true;
                 expectHeadingName = isCreditHeading(plain);
+                continue;
+            }
+            if (/[®©]/.test(plain) && plain.length <= 45 && plain.split(/\s+/).length <= 5 && !/[.?!؟…،,]/.test(plain) && /(?:ترجم|subtitles?|translated|synced?|\bby\b|team|group|studio)/i.test(plain)) {
+                changed = true;
+                expectHeadingName = false;
                 continue;
             }
         }

@@ -494,19 +494,82 @@ function normalizeArabicTashkeel(text) {
     });
 }
 
-function collectVerifiedTranslations(batch, translations, translatedMap) {
+const LEAKED_AI_MARKER_RE = /^(?:\[?\s*(?:skip(?::[a-z0-9_-]+)?|placeholder|untranslated|omit|n\/a|none|null)\s*\]?)$/i;
+const SAFE_FIVE_VERB_NOUN_RE = /(?:يون|نون|قانون|مليون|تلفزيون|كمبيوتر|كارتون|بليون|ترليون|يعين|تعيين|تمكين|تكوين|تحسين|تأمين|تخمين|تلوين|تدوين|تزيين|توطين|تضمين|تموين|تخزين|تأبين|تثمين|تلقين|تسمين|تسخين|تليين|تسكين|تبين|يتبين|تدين|تزين|تلين|يحين|يهين|يدين|يلين|يستعين|تستعين)$/;
+
+function isLeakedAiMarker(text, sourceText = '') {
+    const clean = String(text || '').trim();
+    if (!clean) return false;
+    if (!LEAKED_AI_MARKER_RE.test(clean)) return false;
+    return /[A-Za-z0-9\u0600-\u06FF]{2,}/.test(String(sourceText || ''));
+}
+
+function detectArabicTranslationIssues(sourceText, arabicText, { dialect = 'fusha' } = {}) {
+    const issues = [];
+    const ar = String(arabicText || '').trim();
+    const src = String(sourceText || '').trim();
+    if (!ar) return issues;
+
+    if (isLeakedAiMarker(ar, src)) {
+        issues.push('leaked AI marker');
+        return issues;
+    }
+
+    const arLetters = (ar.match(/[\u0621-\u064A]/g) || []).length;
+    const latinWords = ar.match(/\b[a-z]{4,}\b/g) || [];
+    if (arLetters >= 6 && latinWords.length > 0 && latinWords.length <= 2) {
+        const srcLower = new Set((src.match(/\b[a-zA-Z]{4,}\b/g) || []).map(w => w.toLowerCase()));
+        const stray = latinWords.find(w => srcLower.has(w) && !/^(?:http|https|html|smtp|json|imdb|tmdb|hdtv|x264|x265|hevc)$/i.test(w));
+        if (stray) {
+            issues.push('stray English word copied from source');
+        }
+    }
+
+    if (dialect === 'fusha') {
+        const folded = ar.replace(/[\u064B-\u065F\u0670]/g, '');
+        const fvRe = /(?:^|[\s،,.;:!?()«»"'])(?:لم|لن|كي|لكي|حتى)\s+((?:ي|ت)[\u0621-\u064A]{2,}(?:ون|ين))(?=$|[\s،,.;:!?()«»"'])/g;
+        let m;
+        while ((m = fvRe.exec(folded)) !== null) {
+            const w = m[1];
+            if (!SAFE_FIVE_VERB_NOUN_RE.test(w)) {
+                issues.push('five-verb jussive/subjunctive nun retained');
+                break;
+            }
+        }
+    }
+
+    return issues;
+}
+
+function collectVerifiedTranslations(batch, translations, translatedMap, opts = {}) {
     const byId = new Map(batch.map(c => [c.id, c]));
+    const acceptOnlyIfFewerIssues = Boolean(opts && opts.acceptOnlyIfFewerIssues);
+    const dialect = (opts && opts.dialect) || 'fusha';
     let accepted = 0;
     let rejected = 0;
     for (const item of translations) {
         if (!item || typeof item.id !== 'number' || typeof item.text !== 'string') continue;
         const cue = byId.get(item.id);
         if (!cue) continue;
+        if (isLeakedAiMarker(item.text, cue.text)) {
+            rejected++;
+            continue;
+        }
         if (item.src !== undefined && !isAlignedAnchor(cue.text, item.src)) {
             rejected++;
             continue;
         }
-        translatedMap.set(item.id, normalizeArabicTashkeel(item.text));
+        const normalized = normalizeArabicTashkeel(item.text);
+        if (acceptOnlyIfFewerIssues && translatedMap.has(item.id)) {
+            const prev = translatedMap.get(item.id);
+            const prevIssues = detectArabicTranslationIssues(cue.text, prev, { dialect }).length;
+            const nextIssues = detectArabicTranslationIssues(cue.text, normalized, { dialect }).length;
+            if (nextIssues >= prevIssues) {
+                rejected++;
+                continue;
+            }
+        }
+        translatedMap.set(item.id, normalized);
         accepted++;
     }
     return { accepted, rejected };
@@ -812,7 +875,41 @@ async function translateSubtitleWithGemini({ content, format = 'srt', sourceUrl 
             const res = await requestBatchTranslation(keyPool, modelCandidates, activeModelIdx, payload, reqOpts);
             usedModel = res.model;
             const c = collectVerifiedTranslations(todo, res.translations, translatedMap);
-            savePartialProgress(cacheKey, translatedMap);
+            if (targetLang === 'ara') {
+            const flaggedCues = nonEmptyCues.filter((c) => {
+                const tr = translatedMap.get(c.id);
+                return tr && detectArabicTranslationIssues(c.text, tr, { dialect: dl }).length > 0;
+            }).slice(0, 25);
+
+            if (flaggedCues.length > 0) {
+                try {
+                    const qaRepairNotes = {};
+                    for (const c of flaggedCues) {
+                        qaRepairNotes[c.id] = detectArabicTranslationIssues(c.text, translatedMap.get(c.id), { dialect: dl }).join('; ');
+                    }
+                    const payload = {
+                        context: contextTitle || 'TV Series / Movie',
+                        qa_repair_notes: qaRepairNotes
+                    };
+                    if (mediaContext) payload.media_context = mediaContext;
+                    payload.lines = flaggedCues.map(c => (
+                        c.speaker
+                            ? { id: c.id, speaker: c.speaker, text: c.text, current_translation: translatedMap.get(c.id) }
+                            : { id: c.id, text: c.text, current_translation: translatedMap.get(c.id) }
+                    ));
+                    const res = await requestBatchTranslation(keyPool, modelCandidates, activeModelIdx, payload, reqOpts);
+                    const qaStats = collectVerifiedTranslations(flaggedCues, res.translations, translatedMap, {
+                        acceptOnlyIfFewerIssues: true,
+                        dialect: dl
+                    });
+                    log('info', `[aiTranslate] Arabic QA repair pass: ${qaStats.accepted}/${flaggedCues.length} improved`);
+                } catch (err) {
+                    log('debug', `[aiTranslate] Arabic QA repair pass skipped: ${err.message}`);
+                }
+            }
+        }
+
+        savePartialProgress(cacheKey, translatedMap);
             updateProgress(progressKeys, translatedMap.size, nonEmptyCues.length, startedAt);
             if (c.rejected > 0) log('warn', `[aiTranslate] Batch ${item.batchNum}/${batches.length} rejected ${c.rejected} misaligned cues (will retry)`);
         };
@@ -1066,6 +1163,8 @@ async function mergeOnScreenSignsIntoArabic({ arabicContent, signsSrt, signsLang
 }
 
 module.exports = {
+    isLeakedAiMarker,
+    detectArabicTranslationIssues,
     normalizeTranslationSourceKey,
     normalizeEpisodeTranslationKey,
     normalizeArabicTashkeel,

@@ -134,6 +134,130 @@ function extractCharacters(castList, { isAggregate = false, existing = [], seenN
  * Fetch plot overview and top 10-15 character genders from TMDB for an IMDb ID.
  * Uses a 2-tier (in-memory + Redis) cache and degrades gracefully to null on any error or missing key.
  */
+
+const ANILIST_ENDPOINT = 'https://graphql.anilist.co';
+
+function normAnimeTitle(s) {
+    return String(s || '')
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9fff]+/g, ' ')
+        .trim();
+}
+
+/**
+ * Fetch main/supporting anime character genders from AniList GraphQL API.
+ * Runs with a strict timeout and degrades gracefully to null on any error or miss.
+ */
+async function fetchAnilistAnimeCharacters({ title = '', originalTitle = '', year = null } = {}, timeoutMs = 2500) {
+    const queries = [...new Set([title, originalTitle].map(t => String(t || '').trim()).filter(Boolean))];
+    if (queries.length === 0) return null;
+
+    const searchTitle = queries[0].slice(0, 140);
+    const searchQuery = `query ($s: String) {
+        Page(perPage: 10) {
+            media(search: $s, type: ANIME) {
+                id
+                title { romaji english native }
+                startDate { year }
+            }
+        }
+    }`;
+
+    try {
+        const res = await fetch(ANILIST_ENDPOINT, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'User-Agent': 'SubSense-Plus/4.10'
+            },
+            body: JSON.stringify({ query: searchQuery, variables: { s: searchTitle } }),
+            signal: AbortSignal.timeout(timeoutMs)
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        const mediaList = json && json.data && json.data.Page && Array.isArray(json.data.Page.media)
+            ? json.data.Page.media
+            : [];
+        if (mediaList.length === 0) return null;
+
+        const targetNorms = new Set(queries.map(normAnimeTitle).filter(Boolean));
+        const targetYear = year ? parseInt(year, 10) : null;
+
+        let best = null;
+        let bestScore = -1;
+        for (const m of mediaList) {
+            if (!m || !m.id) continue;
+            const titles = [m.title && m.title.english, m.title && m.title.romaji, m.title && m.title.native]
+                .map(normAnimeTitle)
+                .filter(Boolean);
+            let score = 0;
+            if (titles.some(t => targetNorms.has(t))) score += 10;
+            else if (titles.some(t => [...targetNorms].some(q => t.includes(q) || q.includes(t)))) score += 5;
+            if (targetYear && m.startDate && m.startDate.year) {
+                if (Math.abs(m.startDate.year - targetYear) <= 1) score += 3;
+                else score -= 4;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = m;
+            }
+        }
+        if (!best || bestScore <= 0) return null;
+
+        const charQuery = `query ($id: Int) {
+            Media(id: $id) {
+                characters(sort: [ROLE, RELEVANCE], perPage: 25) {
+                    edges {
+                        role
+                        node {
+                            name { full }
+                            gender
+                        }
+                    }
+                }
+            }
+        }`;
+        const charRes = await fetch(ANILIST_ENDPOINT, {
+            method: 'POST',
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'User-Agent': 'SubSense-Plus/4.10'
+            },
+            body: JSON.stringify({ query: charQuery, variables: { id: best.id } }),
+            signal: AbortSignal.timeout(timeoutMs)
+        });
+        if (!charRes.ok) return null;
+        const charJson = await charRes.json();
+        const edges = charJson && charJson.data && charJson.data.Media && charJson.data.Media.characters
+            && Array.isArray(charJson.data.Media.characters.edges)
+            ? charJson.data.Media.characters.edges
+            : [];
+
+        const out = [];
+        const seen = new Set();
+        for (const edge of edges) {
+            if (out.length >= MAX_CAST) break;
+            const node = edge && edge.node;
+            if (!node || !node.name || !node.name.full) continue;
+            const gender = node.gender === 'Male' ? 'Male' : (node.gender === 'Female' ? 'Female' : null);
+            if (!gender) continue;
+            const cleanName = cleanCharacterName(node.name.full);
+            if (!cleanName) continue;
+            const key = cleanName.toLowerCase();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({ name: cleanName, gender });
+        }
+        return out.length > 0 ? out : null;
+    } catch (_) {
+        return null;
+    }
+}
+
 async function fetchTmdbTranslationContext({ imdbId, season = 0, episode = 0, apiKey = null } = {}) {
     const key = String(apiKey || process.env.TMDB_API_KEY || '').trim();
     const normImdb = String(imdbId || '').trim().toLowerCase();
@@ -185,6 +309,7 @@ async function fetchTmdbTranslationContext({ imdbId, season = 0, episode = 0, ap
             const mediaType = (item === tvHit) ? 'tv' : 'movie';
             const tmdbId = item.id;
             const title = String(mediaType === 'tv' ? (item.name || item.original_name || '') : (item.title || item.original_title || '')).trim();
+            const originalTitle = String(mediaType === 'tv' ? (item.original_name || '') : (item.original_title || '')).trim();
             const dateStr = String(mediaType === 'tv' ? (item.first_air_date || '') : (item.release_date || ''));
             const yearMatch = dateStr.match(/^(\d{4})/);
             const year = yearMatch ? yearMatch[1] : null;
@@ -194,9 +319,27 @@ async function fetchTmdbTranslationContext({ imdbId, season = 0, episode = 0, ap
             const characters = [];
             const seenNames = new Set();
             let episodeOverview = '';
+            const anilistPromise = isAnimation
+                ? fetchAnilistAnimeCharacters({ title, originalTitle, year }, 2500).catch(() => null)
+                : Promise.resolve(null);
+            let anilistChars = null;
 
             if (mediaType === 'movie') {
-                const credits = await tmdbFetchJson(`/movie/${tmdbId}/credits`, { language: 'en-US' }, key);
+                const [credits, alChars] = await Promise.all([
+                    tmdbFetchJson(`/movie/${tmdbId}/credits`, { language: 'en-US' }, key),
+                    anilistPromise
+                ]);
+                anilistChars = alChars;
+                if (Array.isArray(anilistChars)) {
+                    for (const ch of anilistChars) {
+                        if (characters.length >= MAX_CAST) break;
+                        const k = ch.name.toLowerCase();
+                        if (!seenNames.has(k)) {
+                            seenNames.add(k);
+                            characters.push(ch);
+                        }
+                    }
+                }
                 if (credits && Array.isArray(credits.cast)) {
                     extractCharacters(credits.cast, { isAggregate: false, existing: characters, seenNames });
                 }
@@ -207,7 +350,18 @@ async function fetchTmdbTranslationContext({ imdbId, season = 0, episode = 0, ap
                     ? tmdbFetchJson(`/tv/${tmdbId}/season/${s}/episode/${e}`, { language: 'en-US' }, key)
                     : Promise.resolve(null);
 
-                const [credits, epData] = await Promise.all([creditsPromise, epPromise]);
+                const [credits, epData, alChars] = await Promise.all([creditsPromise, epPromise, anilistPromise]);
+                anilistChars = alChars;
+                if (Array.isArray(anilistChars)) {
+                    for (const ch of anilistChars) {
+                        if (characters.length >= MAX_CAST) break;
+                        const k = ch.name.toLowerCase();
+                        if (!seenNames.has(k)) {
+                            seenNames.add(k);
+                            characters.push(ch);
+                        }
+                    }
+                }
                 if (credits && Array.isArray(credits.cast)) {
                     const isAgg = Boolean(credits.cast[0] && Array.isArray(credits.cast[0].roles));
                     extractCharacters(credits.cast, { isAggregate: isAgg, existing: characters, seenNames });
@@ -219,6 +373,7 @@ async function fetchTmdbTranslationContext({ imdbId, season = 0, episode = 0, ap
                     }
                 }
             }
+            const usedAnilist = Array.isArray(anilistChars) && anilistChars.length > 0;
 
             if (!overview && !episodeOverview && characters.length === 0) {
                 setMemCache(cacheKey, null, MISS_CACHE_TTL_MS);
@@ -234,6 +389,7 @@ async function fetchTmdbTranslationContext({ imdbId, season = 0, episode = 0, ap
                 overview,
                 episodeOverview,
                 isAnimation,
+                usedAnilist,
                 characters
             };
 
@@ -267,7 +423,7 @@ function formatTmdbContextForPayload(ctx) {
     if (Array.isArray(ctx.characters) && ctx.characters.length > 0) {
         out.characters = ctx.characters.map(c => `${c.name} (${c.gender})`);
     }
-    if (ctx.isAnimation) {
+    if (ctx.isAnimation && !ctx.usedAnilist) {
         out.cast_gender_note = 'Animation title: TMDB cast genders reflect voice actors and may differ from character gender; prioritize dialogue cues.';
     }
     if (!out.overview && !out.episode_overview && !out.characters) {
@@ -278,5 +434,6 @@ function formatTmdbContextForPayload(ctx) {
 
 module.exports = {
     fetchTmdbTranslationContext,
-    formatTmdbContextForPayload
+    formatTmdbContextForPayload,
+    fetchAnilistAnimeCharacters
 };
