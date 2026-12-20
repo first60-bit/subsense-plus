@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-19T02:15:00Z",
+  "updated_at": "2026-12-20T11:54:39.253Z",
   "notes": "SubHero (https://subhero.onrender.com/manifest.json) returned HTTP 404 at setup time and can be added once online again.",
   "addons": [
     {
@@ -11,8 +11,8 @@
       "manifest_url": "https://subtitlesync.stream/manifest.json",
       "github_repo": "AleksaB98/subtitle-sync",
       "state": {
-        "last_checked_at": "2026-12-19T02:15:00Z",
-        "manifest_version": "2.28.3",
+        "last_checked_at": "2026-12-20T11:54:39.253Z",
+        "manifest_version": "2.28.6",
         "manifest_description_hash": "eebec6e61304",
         "manifest_description_preview": "Subtitle Sync finds subtitles in your language and times them to the exact file you are playing. It works in Stremio, Nuvio and other apps that load Stremio addons. Subtitles come ",
         "github_latest_tag": null,
@@ -28,8 +28,8 @@
       "manifest_url": "https://uss.ezerche.com/manifest.json",
       "github_repo": null,
       "state": {
-        "last_checked_at": "2026-12-19T02:15:00Z",
-        "manifest_version": "2.18.97",
+        "last_checked_at": "2026-12-20T11:54:39.253Z",
+        "manifest_version": "2.18.101",
         "manifest_description_hash": "75916acccae8",
         "manifest_description_preview": "Watch anything. In any language. Find and sync matching tracks, add bilingual subtitles, or use optional AI translation and second-pass review. Free subtitle search without an API ",
         "github_latest_tag": null,
@@ -45,8 +45,8 @@
       "manifest_url": "https://streamio.auto-subs.com/1d33f2ea06c94470074ceb8b/manifest.json",
       "github_repo": "Auto-Subs-For-Stremio/Stremio-Addon",
       "state": {
-        "last_checked_at": "2026-12-19T02:15:00Z",
-        "manifest_version": "4.0.11",
+        "last_checked_at": "2026-12-20T11:54:39.253Z",
+        "manifest_version": "4.0.12",
         "manifest_description_hash": "7432a256678f",
         "manifest_description_preview": "Stremio Subtitles Addon: AI translation of any movie or series into 30+ languages, timing untouched, no ads in subtitles. Works on Stremio, Kodi and Nuvio.",
         "github_latest_tag": "v3.2.1",
@@ -96,13 +96,13 @@
       "manifest_url": "https://subsyncer.wixct.cc/manifest.json",
       "github_repo": "0-nj/SubSyncer",
       "state": {
-        "last_checked_at": "2026-12-19T02:15:00Z",
+        "last_checked_at": "2026-12-20T11:54:39.253Z",
         "manifest_version": "1.7.99",
         "manifest_description_hash": "f32895fc554a",
         "manifest_description_preview": "Ranks, verifies and repairs subtitles so the best match for the release you are playing is first.",
         "github_latest_tag": null,
-        "github_latest_sha": "4c8fe4f",
-        "github_last_commit_at": "2026-12-19T01:51:48Z"
+        "github_latest_sha": "54841df",
+        "github_last_commit_at": "2026-12-20T00:16:05Z"
       }
     },
     {
